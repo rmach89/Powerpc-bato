@@ -8,14 +8,16 @@
 #
 # It copies or downloads the image into /userdata/bios/sheepshaver, converts a
 # .dmg to a plain image, copies the "Mac OS ROM" file out of it, and creates a
-# blank, ready-formatted 4 GB "Macintosh HD" (System.dsk). Then
+# blank, ready-formatted 4 GB "Macintosh HD" (/userdata/saves/powerpc/System.dsk). Then
 # F1 > Applications > SheepShaver Setup boots the CD so Mac OS can be
 # installed on it. Nothing is downloaded unless you give a link.
 
 ADDON_DIR="/userdata/system/add-ons/sheepshaver"
 BIOS_DIR="/userdata/bios/sheepshaver"
 MACIMAGE="${ADDON_DIR}/macimage.py"
-BLANK="${ADDON_DIR}/blank-hfsplus-4g.bin.xz"
+BLANK="${ADDON_DIR}/blank-system-4g.bin.xz"
+SAVES_DIR="/userdata/saves/powerpc"
+SYSTEM_DISK="${SAVES_DIR}/System.dsk"
 
 quiet=false
 source=""
@@ -93,15 +95,21 @@ if [ -z "${rom}" ]; then
 fi
 [ -n "${rom}" ] || fail "No Mac OS ROM found. Put a Mac OS 9 install CD image (or the \"Mac OS ROM\" file from one) in ${BIOS_DIR}."
 
-# 4. A blank, formatted Mac hard disk to install Mac OS on
-system_disk=""
-for name in System.dsk MacOS9.dsk "Mac OS 9.dsk"; do
-    [ -f "${BIOS_DIR}/${name}" ] && { system_disk="${BIOS_DIR}/${name}"; break; }
-done
-if [ -z "${system_disk}" ]; then
-    system_disk="${BIOS_DIR}/System.dsk"
+# 4. A blank, formatted Mac hard disk to install Mac OS on (kept with the saves)
+mkdir -p "${SAVES_DIR}"
+if [ ! -f "${SYSTEM_DISK}" ]; then
+    for name in System.dsk MacOS9.dsk "Mac OS 9.dsk"; do
+        if [ -f "${BIOS_DIR}/${name}" ]; then
+            say "Moving ${name} to ${SYSTEM_DISK}..."
+            mv "${BIOS_DIR}/${name}" "${SYSTEM_DISK}"
+            break
+        fi
+    done
+fi
+system_disk="${SYSTEM_DISK}"
+if [ ! -f "${system_disk}" ]; then
     say "Creating a blank 4 GB Mac disk (Macintosh HD)..."
-    macimage blank "${BLANK}" "${system_disk}" || {
+    macimage blank "${BLANK}" "${system_disk}" "Macintosh HD" || {
         say "Could not write a formatted disk; creating an empty one (Mac OS will ask to initialize it)."
         truncate -s 4G "${system_disk}"
     }

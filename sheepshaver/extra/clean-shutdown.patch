@@ -1,0 +1,45 @@
+diff --git a/BasiliskII/src/SDL/video_sdl2.cpp b/BasiliskII/src/SDL/video_sdl2.cpp
+index 3c116e6..eebd603 100644
+--- a/BasiliskII/src/SDL/video_sdl2.cpp
++++ b/BasiliskII/src/SDL/video_sdl2.cpp
+@@ -2335,8 +2335,40 @@ static int SDLCALL on_sdl_event_generated(void *userdata, SDL_Event * event)
+ }
+ 
+ 
++#ifndef _WIN32
++// Batocera clean exit: SIGUSR1 presses the Power key, then Return a moment
++// later to confirm "Shut Down", so Mac OS closes everything and quits.
++#include <signal.h>
++static volatile sig_atomic_t clean_shutdown_request = 0;
++static int clean_shutdown_stage = 0;
++static Uint32 clean_shutdown_ticks = 0;
++static void on_clean_shutdown_signal(int) { clean_shutdown_request = 1; }
++static void handle_clean_shutdown(void)
++{
++	static bool installed = false;
++	if (!installed) {
++		signal(SIGUSR1, on_clean_shutdown_signal);
++		installed = true;
++	}
++	if (clean_shutdown_request) {
++		clean_shutdown_request = 0;
++		ADBKeyDown(0x7f);	// Power key
++		ADBKeyUp(0x7f);
++		clean_shutdown_stage = 1;
++		clean_shutdown_ticks = SDL_GetTicks();
++	} else if (clean_shutdown_stage == 1 && SDL_GetTicks() - clean_shutdown_ticks > 2000) {
++		ADBKeyDown(0x24);	// Return: confirm Shut Down
++		ADBKeyUp(0x24);
++		clean_shutdown_stage = 0;
++	}
++}
++#endif
++
+ static void handle_events(void)
+ {
++#ifndef _WIN32
++	handle_clean_shutdown();
++#endif
+ 	SDL_Event events[10];
+ 	const int n_max_events = sizeof(events) / sizeof(events[0]);
+ 	int n_events;

@@ -72,7 +72,9 @@ rm -rf "${WORK_DIR}"
 fetch extra/launcher "${ADDON_DIR}/launcher"
 fetch extra/setup "${ADDON_DIR}/setup"
 fetch extra/macimage.py "${ADDON_DIR}/macimage.py"
-fetch extra/blank-hfsplus-4g.bin.xz "${ADDON_DIR}/blank-hfsplus-4g.bin.xz"
+fetch extra/blank-system-4g.bin.xz "${ADDON_DIR}/blank-system-4g.bin.xz"
+fetch extra/blank-game-1g.bin.xz "${ADDON_DIR}/blank-game-1g.bin.xz"
+rm -f "${ADDON_DIR}/blank-hfsplus-4g.bin.xz"
 chmod +x "${ADDON_DIR}/launcher" "${ADDON_DIR}/setup"
 fetch extra/COPYING "${ADDON_DIR}/COPYING"
 fetch extra/sheepshaver-logo.png "${ADDON_DIR}/sheepshaver-logo.png"
@@ -97,14 +99,14 @@ fetch extra/es_features_powerpc.cfg "${ES_DIR}/es_features_powerpc.cfg"
 
 # Folders (the ROM folder may be a link to another drive)
 [ -L "${ROM_DIR}" ] || mkdir -p "${ROM_DIR}"
-mkdir -p "${BIOS_DIR}" "${SAVES_DIR}/shared"
+mkdir -p "${BIOS_DIR}" "${SAVES_DIR}/shared" "${SAVES_DIR}/games"
 if [ ! -e "${ROM_DIR}/Mac OS 9.sheep" ]; then
     cat > "${ROM_DIR}/Mac OS 9.sheep" <<'EOF'
-# Boots Mac OS 9 from /userdata/bios/sheepshaver with no extra disks.
-# Copy this file to make a launcher for a game, adding lines such as:
-#   disk Bugdom.dsk
-#   cdrom Myst.iso
-# Paths are relative to this folder. Or just put .dsk/.img/.iso games here.
+# Boots Mac OS 9 to the desktop with no extra disks.
+# Games get their own .sheep files when you install them. Lines you can use:
+#   disk /userdata/saves/powerpc/games/Myst.dsk
+#   cdrom .media/Myst.iso
+#   autostart Myst:Myst Folder:Myst      (Volume:Folder:Program to open)
 EOF
 fi
 cat > "${BIOS_DIR}/_put_files_here.txt" <<'EOF'
@@ -114,14 +116,20 @@ Put your Mac OS 9 install CD image here (.iso .toast .cdr .img or .dmg) and
 open F1 > Applications > SheepShaver Setup. Automatically, it:
   - converts a .dmg to a .toast SheepShaver can read
   - copies the "Mac OS ROM" file out of the CD
-  - creates System.dsk, a blank formatted 4 GB "Macintosh HD"
+  - creates a blank formatted 4 GB "Macintosh HD"
+    (/userdata/saves/powerpc/System.dsk)
   - boots the CD. Run "Mac OS Install", pick Macintosh HD, click Start,
     then Special > Shut Down when it is done.
 From a terminal you can also run:
   /userdata/system/add-ons/sheepshaver/setup /path/to/your/image.iso
 
-Already have a SheepShaver Mac OS disk? Name it System.dsk and put it here
-with its "Mac OS ROM" file.
+Already have a SheepShaver Mac OS disk? Put it in /userdata/saves/powerpc
+as System.dsk, and its "Mac OS ROM" file here.
+
+Games: drop a game CD (.iso .toast .cdr .cue .dmg), archive (.sit .hqx .sea)
+or game disk (.dsk .img) in /userdata/roms/powerpc and pick it in ES. Install
+it on the disk named after the game and shut down: the game then gets its own
+ES entry that opens it directly. Hotkey+Select shuts Mac OS down cleanly.
 
 Files shared with the Mac (the "Unix" disk): /userdata/saves/powerpc/shared
 EOF

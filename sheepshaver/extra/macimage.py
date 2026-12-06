@@ -1,31 +1,52 @@
 #!/usr/bin/env python3
-"""Small classic-Mac disk image tool for the SheepShaver add-on.
+"""Classic-Mac disk image tool for the SheepShaver add-on (standard library only).
 
-  macimage.py kind <image>                  print: udif, hfs, hfsplus or unknown
-  macimage.py convert <in.dmg> <out.img>    UDIF .dmg -> raw image (zlib/bzip2/ADC/raw/lzma)
-  macimage.py extract-rom <image> <out>     copy the "Mac OS ROM" file out of a Mac OS CD/disk
-  macimage.py has-system <image>            exit 0 if the disk has an installed System Folder
-  macimage.py blank <template> <out>        write a blank disk from a sparse template
+  macimage.py kind <image>                      udif, hfs, hfsplus or unknown
+  macimage.py convert <in.dmg> <out>            UDIF .dmg -> raw image (zlib/bzip2/ADC/raw/lzma)
+  macimage.py extract-rom <image> <out>         copy the "Mac OS ROM" file out of a Mac OS CD/disk
+  macimage.py has-system <image>                exit 0 if the disk has an installed System Folder
+  macimage.py volname <image>                   print the volume name
+  macimage.py apps <image> [--games]            list programs: "Volume:Folder:App" per line, best first
+                                                (--games: leave out installers, updaters, read-mes)
+  macimage.py blank <template> <out> [name]     write a blank formatted disk, named <name>
+  macimage.py is-macbinary <file>               exit 0 if the file is MacBinary
+  macimage.py autostart <system.dsk> <image|-> [Volume:Path:App]
+                                                make Mac OS open that program at startup ("-": none)
+  macimage.py autostart-remove <system.dsk>     remove the startup item again
 
 Reads raw volumes, Apple Partition Map images (.iso/.toast/.cdr hybrids) and
-HFS volumes with an embedded HFS+ volume. Standard library only.
+HFS volumes with an embedded HFS+ volume. Writes only to HFS+ system disks,
+logging the original bytes first so a failed change is rolled back.
 """
 import base64
 import bz2
 import lzma
 import os
 import plistlib
+import re
 import struct
 import sys
+import time
 import zlib
 
 SECTOR = 512
 ROM_NAMES = ("Mac OS ROM",)
-SYSTEM_FOLDER = "System Folder"
+SYSTEM_FOLDER_NAMES = ("System Folder",)
+STARTUP_ITEMS_NAMES = ("Startup Items", "Startobjekte", "Ouverture", "Elementos de arranque",
+                       "Elementi di avvio", "Opstartonderdelen")
+AUTOSTART_NAME = "SheepShaver Autostart"
+HFS_EPOCH_OFFSET = 2082844800        # seconds from 1904-01-01 to 1970-01-01
+NOT_GAMES = re.compile(r"install|uninstall|updater|update|read ?me|register|registration|setup|"
+                       r"remove|patch|installer|demo launcher|acrobat|quicktime|simpletext|"
+                       r"stuffit|configur|tune|uninst|readme", re.I)
 
 
 class ImageError(Exception):
     pass
+
+
+def hfs_now():
+    return int(time.time()) + HFS_EPOCH_OFFSET
 
 
 # ---------------------------------------------------------------- UDIF (.dmg)
@@ -42,19 +63,18 @@ def is_udif(f):
 def adc_decompress(data, out_len):
     out = bytearray()
     i = 0
-    n_data = len(data)
-    while i < n_data and len(out) < out_len:
+    while i < len(data) and len(out) < out_len:
         b = data[i]
-        if b & 0x80:                      # literal run
+        if b & 0x80:
             n = (b & 0x7F) + 1
             out += data[i + 1:i + 1 + n]
             i += 1 + n
             continue
-        if b & 0x40:                      # 3-byte copy
+        if b & 0x40:
             n = (b & 0x3F) + 4
             off = (data[i + 1] << 8) | data[i + 2]
             i += 3
-        else:                             # 2-byte copy
+        else:
             n = ((b & 0x3F) >> 2) + 3
             off = ((b & 0x03) << 8) | data[i + 1]
             i += 2
@@ -77,13 +97,10 @@ def convert_udif(src, dst):
         if not xml_length:
             raise ImageError("old-style .dmg without a property list is not supported")
         f.seek(xml_offset)
-        plist = plistlib.loads(f.read(xml_length))
-        blkx = plist.get("resource-fork", {}).get("blkx", [])
+        blkx = plistlib.loads(f.read(xml_length)).get("resource-fork", {}).get("blkx", [])
         if not blkx:
             raise ImageError("no partitions found in the .dmg")
-
-        tables = []
-        total = 0
+        tables, total = [], 0
         for entry in blkx:
             mish = entry["Data"]
             if isinstance(mish, str):
@@ -95,14 +112,13 @@ def convert_udif(src, dst):
             chunks = [struct.unpack(">IIQQQQ", mish[204 + 40 * k:244 + 40 * k]) for k in range(count)]
             tables.append((first_sector, data_offset, chunks))
             total = max(total, (first_sector + sector_count) * SECTOR)
-
         tmp = dst + ".part"
         with open(tmp, "wb") as out:
             out.truncate(total)
             for first_sector, data_offset, chunks in tables:
                 for kind, _comment, sector, count, c_off, c_len in chunks:
                     if kind in (0xFFFFFFFF, 0x7FFFFFFE, 0x00000000, 0x00000002):
-                        continue          # end, comment, zero fill, ignored
+                        continue
                     length = count * SECTOR
                     f.seek(data_fork_offset + data_offset + c_off)
                     raw = f.read(c_len)
@@ -126,11 +142,26 @@ def convert_udif(src, dst):
         os.replace(tmp, dst)
 
 
+# ---------------------------------------------------------------- MacBinary
+
+def is_macbinary(path):
+    with open(path, "rb") as f:
+        h = f.read(128)
+    if len(h) < 128 or h[0] != 0 or h[74] != 0 or h[82] != 0:
+        return False
+    if not 1 <= h[1] <= 63:
+        return False
+    if h[102:106] == b"mBIN":
+        return True
+    data_len, rsrc_len = struct.unpack(">II", h[83:91])
+    return data_len < 0x7FFFFFFF and rsrc_len < 0x7FFFFFFF and h[65:69] != b"\0\0\0\0"
+
+
 # ---------------------------------------------------------------- volumes
 
 def find_volumes(f):
-    """Yield (offset, kind) for each HFS/HFS+ volume in a raw or APM image."""
-    seen = set()
+    """[(offset, kind)] of the HFS/HFS+ volumes in a raw or APM image."""
+    seen, found = set(), []
 
     def probe(base):
         if base in seen:
@@ -143,7 +174,7 @@ def find_volumes(f):
         if sig == b"BD":
             f.seek(base + 1024)
             mdb = f.read(162)
-            if mdb[124:126] == b"H+":     # HFS wrapper around HFS+
+            if mdb[124:126] == b"H+":
                 al_blk_size = struct.unpack(">I", mdb[20:24])[0]
                 al_bl_st = struct.unpack(">H", mdb[28:30])[0]
                 start = struct.unpack(">H", mdb[126:128])[0]
@@ -154,7 +185,6 @@ def find_volumes(f):
             return (base, "hfs")
         return None
 
-    found = []
     v = probe(0)
     if v:
         found.append(v)
@@ -169,8 +199,7 @@ def find_volumes(f):
                 if pm[:2] != b"PM":
                     break
                 start = struct.unpack(">I", pm[8:12])[0]
-                ptype = pm[48:80].split(b"\0")[0]
-                if not ptype.startswith(b"Apple_HFS"):   # Apple_HFS, Apple_HFSX
+                if not pm[48:80].split(b"\0")[0].startswith(b"Apple_HFS"):
                     continue
                 for unit in sorted({SECTOR, bsize}):
                     v = probe(start * unit)
@@ -198,95 +227,161 @@ class Fork:
         return bytes(out[:self.size])
 
 
-def btree_leaf_records(fork_bytes):
-    """Yield raw leaf records of a catalog B-tree."""
-    header = fork_bytes[14:14 + 106]
-    first_leaf = struct.unpack(">I", header[10:14])[0]
-    node_size = struct.unpack(">H", header[18:20])[0]
-    node = first_leaf
-    visited = set()
-    while node and node not in visited:
-        visited.add(node)
-        data = fork_bytes[node * node_size:(node + 1) * node_size]
-        if len(data) < node_size:
-            break
-        flink = struct.unpack(">I", data[0:4])[0]
-        kind = struct.unpack(">b", data[8:9])[0]
-        nrec = struct.unpack(">H", data[10:12])[0]
-        if kind == -1:
-            offsets = [struct.unpack(">H", data[node_size - 2 * (k + 1):node_size - 2 * k])[0]
-                       for k in range(nrec + 1)]
-            for k in range(nrec):
-                yield data[offsets[k]:offsets[k + 1]]
-        node = flink
+class Entry:
+    """A file or folder in a catalog."""
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
 
 
-def hfsplus_catalog(f, base):
-    f.seek(base + 1024)
-    vh = f.read(512)
-    block_size = struct.unpack(">I", vh[40:44])[0]
+class Catalog:
+    """Read-only view of an HFS or HFS+ volume's catalog."""
+    def __init__(self, f, base, kind):
+        self.f, self.base, self.kind = f, base, kind
+        self.folders, self.files = {}, []
+        (self._read_hfsplus if kind == "hfsplus" else self._read_hfs)()
+        root = self.folders.get(2)
+        self.volume_name = root.name if root else ""
 
-    def fork(off):
-        size = struct.unpack(">Q", vh[off:off + 8])[0]
-        ext = [struct.unpack(">II", vh[off + 16 + 8 * k:off + 24 + 8 * k]) for k in range(8)]
-        return size, ext
+    def _leaf_records(self, catalog):
+        header = catalog[14:14 + 106]
+        first_leaf = struct.unpack(">I", header[10:14])[0]
+        node_size = struct.unpack(">H", header[18:20])[0]
+        node, visited = first_leaf, set()
+        while node and node not in visited:
+            visited.add(node)
+            data = catalog[node * node_size:(node + 1) * node_size]
+            if len(data) < node_size:
+                break
+            flink = struct.unpack(">I", data[0:4])[0]
+            if struct.unpack(">b", data[8:9])[0] == -1:
+                nrec = struct.unpack(">H", data[10:12])[0]
+                offs = [struct.unpack(">H", data[node_size - 2 * (k + 1):node_size - 2 * k])[0]
+                        for k in range(nrec + 1)]
+                for k in range(nrec):
+                    yield data[offs[k]:offs[k + 1]]
+            node = flink
 
-    cat_size, cat_ext = fork(272)
-    catalog = Fork(f, base, block_size, cat_size, cat_ext).read_all()
-    folders, files = {}, []
-    for rec in btree_leaf_records(catalog):
-        key_len = struct.unpack(">H", rec[0:2])[0]
-        parent = struct.unpack(">I", rec[2:6])[0]
-        name_len = struct.unpack(">H", rec[6:8])[0]
-        name = rec[8:8 + 2 * name_len].decode("utf-16-be", "replace")
-        body = rec[2 + key_len:]
-        rtype = struct.unpack(">h", body[0:2])[0]
-        if rtype == 1:
-            folders[struct.unpack(">I", body[8:12])[0]] = (name, parent)
-        elif rtype == 2:
-            size = struct.unpack(">Q", body[88:96])[0]
-            ext = [struct.unpack(">II", body[104 + 8 * k:112 + 8 * k]) for k in range(8)]
-            files.append((parent, name, Fork(f, base, block_size, size, ext)))
-    return folders, files
+    def _read_hfsplus(self):
+        f, base = self.f, self.base
+        f.seek(base + 1024)
+        vh = f.read(512)
+        self.block_size = struct.unpack(">I", vh[40:44])[0]
+        self.create_date = struct.unpack(">I", vh[16:20])[0]
+        self.blessed = struct.unpack(">I", vh[80:84])[0]
+        size = struct.unpack(">Q", vh[272:280])[0]
+        ext = [struct.unpack(">II", vh[288 + 8 * k:296 + 8 * k]) for k in range(8)]
+        catalog = Fork(f, base, self.block_size, size, ext).read_all()
+        for rec in self._leaf_records(catalog):
+            key_len = struct.unpack(">H", rec[0:2])[0]
+            parent = struct.unpack(">I", rec[2:6])[0]
+            name_len = struct.unpack(">H", rec[6:8])[0]
+            name = rec[8:8 + 2 * name_len].decode("utf-16-be", "replace")
+            body = rec[2 + key_len:]
+            rtype = struct.unpack(">h", body[0:2])[0]
+            if rtype == 1:
+                cnid = struct.unpack(">I", body[8:12])[0]
+                self.folders[cnid] = Entry(name=name, parent=parent, cnid=cnid)
+            elif rtype == 2:
+                dsize = struct.unpack(">Q", body[88:96])[0]
+                dext = [struct.unpack(">II", body[104 + 8 * k:112 + 8 * k]) for k in range(8)]
+                rsize = struct.unpack(">Q", body[168:176])[0]
+                self.files.append(Entry(
+                    name=name, parent=parent, cnid=struct.unpack(">I", body[8:12])[0],
+                    created=struct.unpack(">I", body[12:16])[0],
+                    ftype=body[48:52], creator=body[52:56], size=dsize + rsize,
+                    data=Fork(f, base, self.block_size, dsize, dext)))
 
+    def _read_hfs(self):
+        f, base = self.f, self.base
+        f.seek(base + 1024)
+        mdb = f.read(162)
+        self.create_date = struct.unpack(">I", mdb[2:6])[0]
+        al_blk_size = struct.unpack(">I", mdb[20:24])[0]
+        blocks_base = base + struct.unpack(">H", mdb[28:30])[0] * SECTOR
+        self.blessed = struct.unpack(">I", mdb[92:96])[0]
+        size = struct.unpack(">I", mdb[146:150])[0]
+        ext = [struct.unpack(">HH", mdb[150 + 4 * k:154 + 4 * k]) for k in range(3)]
+        catalog = Fork(f, blocks_base, al_blk_size, size, ext).read_all()
+        for rec in self._leaf_records(catalog):
+            key_len = rec[0]
+            parent = struct.unpack(">I", rec[2:6])[0]
+            name = rec[7:7 + rec[6]].decode("mac_roman", "replace")
+            start = key_len + 1
+            start += start & 1
+            body = rec[start:]
+            rtype = struct.unpack(">b", body[0:1])[0]
+            if rtype == 1:
+                cnid = struct.unpack(">I", body[6:10])[0]
+                self.folders[cnid] = Entry(name=name, parent=parent, cnid=cnid)
+            elif rtype == 2:
+                dsize = struct.unpack(">I", body[26:30])[0]
+                rsize = struct.unpack(">I", body[36:40])[0]
+                dext = [struct.unpack(">HH", body[74 + 4 * k:78 + 4 * k]) for k in range(3)]
+                self.files.append(Entry(
+                    name=name, parent=parent, cnid=struct.unpack(">I", body[20:24])[0],
+                    created=struct.unpack(">I", body[44:48])[0],
+                    ftype=body[4:8], creator=body[8:12], size=dsize + rsize,
+                    data=Fork(f, blocks_base, al_blk_size, dsize, dext)))
 
-def hfs_catalog(f, base):
-    f.seek(base + 1024)
-    mdb = f.read(162)
-    al_blk_size = struct.unpack(">I", mdb[20:24])[0]
-    al_bl_st = struct.unpack(">H", mdb[28:30])[0]
-    blocks_base = base + al_bl_st * SECTOR
-    cat_size = struct.unpack(">I", mdb[146:150])[0]
-    cat_ext = [struct.unpack(">HH", mdb[150 + 4 * k:154 + 4 * k]) for k in range(3)]
-    catalog = Fork(f, blocks_base, al_blk_size, cat_size, cat_ext).read_all()
-    folders, files = {}, []
-    for rec in btree_leaf_records(catalog):
-        key_len = rec[0]
-        parent = struct.unpack(">I", rec[2:6])[0]
-        name = rec[7:7 + rec[6]].decode("mac_roman", "replace")
-        start = key_len + 1
-        start += start & 1
-        body = rec[start:]
-        rtype = struct.unpack(">b", body[0:1])[0]
-        if rtype == 1:
-            folders[struct.unpack(">I", body[6:10])[0]] = (name, parent)
-        elif rtype == 2:
-            size = struct.unpack(">I", body[26:30])[0]
-            ext = [struct.unpack(">HH", body[74 + 4 * k:78 + 4 * k]) for k in range(3)]
-            files.append((parent, name, Fork(f, blocks_base, al_blk_size, size, ext)))
-    return folders, files
+    def path_of(self, entry):
+        parts, parent, guard = [entry.name], entry.parent, 0
+        while parent in self.folders and parent != 1 and guard < 100:
+            folder = self.folders[parent]
+            parts.append(folder.name)
+            parent, guard = folder.parent, guard + 1
+        return ":".join(reversed(parts))
+
+    def find(self, path):
+        for entry in self.files:
+            if self.path_of(entry).lower() == path.lower():
+                return entry
+        return None
+
+    def system_folder_ids(self):
+        ids = {cnid for cnid, e in self.folders.items() if e.name in SYSTEM_FOLDER_NAMES}
+        if self.blessed:
+            ids.add(self.blessed)
+        return ids
+
+    def applications(self):
+        apps = [e for e in self.files if e.ftype == b"APPL"]
+        sys_ids = self.system_folder_ids()
+
+        def inside_system(e):
+            p, guard = e.parent, 0
+            while p in self.folders and guard < 100:
+                if p in sys_ids:
+                    return True
+                p, guard = self.folders[p].parent, guard + 1
+            return False
+
+        apps = [e for e in apps if not inside_system(e)]
+        vol = self.volume_name.lower()
+
+        def score(e):
+            s = e.size
+            if NOT_GAMES.search(e.name):
+                s -= 10 ** 12
+            if vol and (vol in e.name.lower() or e.name.lower() in vol):
+                s += 10 ** 10
+            return s
+
+        return sorted(apps, key=score, reverse=True)
 
 
 def catalogs(f):
     for base, kind in find_volumes(f):
         try:
-            yield hfsplus_catalog(f, base) if kind == "hfsplus" else hfs_catalog(f, base)
+            yield Catalog(f, base, kind)
         except (ImageError, struct.error, IndexError):
             continue
 
 
-def system_folder_ids(folders):
-    return {fid for fid, (name, _p) in folders.items() if name == SYSTEM_FOLDER}
+def first_catalog(path):
+    f = open(path, "rb")
+    for cat in catalogs(f):
+        return cat
+    raise ImageError("no Mac volume found in %s" % os.path.basename(path))
 
 
 def extract_rom(src, dst):
@@ -294,19 +389,19 @@ def extract_rom(src, dst):
         if is_udif(f):
             raise ImageError("convert the .dmg first")
         best = None
-        for folders, files in catalogs(f):
-            sys_ids = system_folder_ids(folders)
-            for parent, name, fork in files:
-                if name in ROM_NAMES and fork.size > 1024 * 1024:
-                    if parent in sys_ids:
-                        best = fork
+        for cat in catalogs(f):
+            sys_ids = cat.system_folder_ids()
+            for e in cat.files:
+                if e.name in ROM_NAMES and e.size > 1024 * 1024:
+                    if e.parent in sys_ids:
+                        best = e
                         break
-                    best = best or fork
+                    best = best or e
             if best:
                 break
         if not best:
             raise ImageError('no "Mac OS ROM" file found in this image')
-        data = best.read_all()
+        data = best.data.read_all()
     with open(dst + ".part", "wb") as out:
         out.write(data)
     os.replace(dst + ".part", dst)
@@ -314,9 +409,9 @@ def extract_rom(src, dst):
 
 def has_system(path):
     with open(path, "rb") as f:
-        for folders, files in catalogs(f):
-            sys_ids = system_folder_ids(folders)
-            if any(parent in sys_ids and name in ("System", "Finder") for parent, name, _ in files):
+        for cat in catalogs(f):
+            sys_ids = cat.system_folder_ids()
+            if any(e.parent in sys_ids and e.name in ("System", "Finder") for e in cat.files):
                 return True
     return False
 
@@ -329,10 +424,441 @@ def kind_of(path):
         return vols[0][1] if vols else "unknown"
 
 
-# ---------------------------------------------------------------- blank disk
+# ---------------------------------------------------------------- HFS+ writing
 
-def write_blank(template, dst):
-    """Template: b'SSBLANK1', u64 size, then (u64 offset, u32 len, data)* blocks."""
+def fold(name):
+    return name.casefold()
+
+
+class HFSPlusWriter:
+    """Small, careful HFS+ catalog editor. All writes are staged, logged to an
+    undo file, then applied; commit() verifies and rolls back on failure."""
+
+    def __init__(self, path):
+        self.path = path
+        self.f = open(path, "r+b")
+        vols = [v for v in find_volumes(self.f) if v[1] == "hfsplus"]
+        if not vols:
+            raise ImageError("not an HFS+ disk")
+        self.base = vols[0][0]
+        self.f.seek(self.base + 1024)
+        self.vh = bytearray(self.f.read(512))
+        self.bs = struct.unpack(">I", self.vh[40:44])[0]
+        self.total_blocks = struct.unpack(">I", self.vh[44:48])[0]
+        self.cat_ext = [struct.unpack(">II", self.vh[288 + 8 * k:296 + 8 * k]) for k in range(8)]
+        self.alloc_ext = [struct.unpack(">II", self.vh[128 + 8 * k:136 + 8 * k]) for k in range(8)]
+        self.writes = {}
+        first = self._read(self._fork_offset(self.cat_ext, 0), 512)
+        self.node_size = struct.unpack(">H", first[32:34])[0]
+        self.root = struct.unpack(">I", first[16:20])[0]
+        self.depth = struct.unpack(">H", first[14:16])[0]
+
+    # -- raw access with staging
+    def _read(self, off, n):
+        buf = bytearray(n)
+        self.f.seek(off)
+        got = self.f.read(n)
+        buf[:len(got)] = got
+        for woff, data in self.writes.items():
+            lo, hi = max(off, woff), min(off + n, woff + len(data))
+            if lo < hi:
+                buf[lo - off:hi - off] = data[lo - woff:hi - woff]
+        return buf
+
+    def _write(self, off, data):
+        self.writes[off] = bytes(data)
+
+    def _fork_offset(self, extents, pos):
+        for start, count in extents:
+            span = count * self.bs
+            if pos < span:
+                return self.base + start * self.bs + pos
+            pos -= span
+        raise ImageError("catalog is fragmented beyond what this tool edits")
+
+    def read_node(self, n):
+        return self._read(self._fork_offset(self.cat_ext, n * self.node_size), self.node_size)
+
+    def write_node(self, n, data):
+        assert len(data) == self.node_size
+        self._write(self._fork_offset(self.cat_ext, n * self.node_size), data)
+
+    # -- node parsing
+    def records(self, node):
+        nrec = struct.unpack(">H", node[10:12])[0]
+        ns = self.node_size
+        offs = [struct.unpack(">H", node[ns - 2 * (k + 1):ns - 2 * k])[0] for k in range(nrec + 1)]
+        return [bytes(node[offs[k]:offs[k + 1]]) for k in range(nrec)]
+
+    def build_node(self, node, recs):
+        ns = self.node_size
+        out = bytearray(ns)
+        out[0:14] = node[0:14]
+        struct.pack_into(">H", out, 10, len(recs))
+        pos = 14
+        offs = []
+        for r in recs:
+            offs.append(pos)
+            out[pos:pos + len(r)] = r
+            pos += len(r)
+        offs.append(pos)
+        if pos + 2 * len(offs) > ns:
+            raise ImageError("no room in catalog node")
+        for k, o in enumerate(offs):
+            struct.pack_into(">H", out, ns - 2 * (k + 1), o)
+        return out
+
+    @staticmethod
+    def rec_key(rec):
+        parent = struct.unpack(">I", rec[2:6])[0]
+        nlen = struct.unpack(">H", rec[6:8])[0]
+        return parent, rec[8:8 + 2 * nlen].decode("utf-16-be", "replace")
+
+    @staticmethod
+    def key_lt(a, b):
+        return (a[0], fold(a[1])) < (b[0], fold(b[1]))
+
+    def find_leaf(self, key):
+        node_no = self.root
+        for _ in range(16):
+            node = self.read_node(node_no)
+            kind = struct.unpack(">b", node[8:9])[0]
+            if kind == -1:
+                return node_no, node
+            if kind != 0:
+                raise ImageError("unexpected catalog node type")
+            child = None
+            for rec in self.records(node):
+                klen = struct.unpack(">H", rec[0:2])[0]
+                rkey = self.rec_key(rec)
+                if child is None or not self.key_lt(key, rkey):
+                    child = struct.unpack(">I", rec[2 + klen:6 + klen])[0]
+                else:
+                    break
+            node_no = child
+        raise ImageError("catalog too deep")
+
+    def lookup(self, key):
+        node_no, node = self.find_leaf(key)
+        for i, rec in enumerate(self.records(node)):
+            k = self.rec_key(rec)
+            if k[0] == key[0] and fold(k[1]) == fold(key[1]):
+                return node_no, node, i, rec
+        return None
+
+    def children(self, parent_id):
+        """[(name, record)] of a folder, by walking from its thread record."""
+        out = []
+        node_no, node = self.find_leaf((parent_id, ""))
+        visited = set()
+        while node_no and node_no not in visited:
+            visited.add(node_no)
+            for rec in self.records(node):
+                k = self.rec_key(rec)
+                if k[0] == parent_id and k[1]:
+                    out.append((k[1], rec))
+                elif k[0] > parent_id:
+                    return out
+            node_no = struct.unpack(">I", node[0:4])[0]
+            node = self.read_node(node_no) if node_no else None
+        return out
+
+    def insert(self, rec):
+        key = self.rec_key(rec)
+        node_no, node = self.find_leaf(key)
+        recs = self.records(node)
+        pos = len(recs)
+        for i, r in enumerate(recs):
+            rk = self.rec_key(r)
+            if (rk[0], fold(rk[1])) == (key[0], fold(key[1])):
+                raise ImageError("record already exists")
+            if self.key_lt(key, rk):
+                pos = i
+                break
+        if pos == 0:
+            raise ImageError("record would start a catalog node; not supported")
+        recs.insert(pos, rec)
+        self.write_node(node_no, self.build_node(node, recs))
+        self._bump_leaf_records(+1)
+
+    def delete(self, key):
+        found = self.lookup(key)
+        if not found:
+            return False
+        node_no, node, i, _ = found
+        if i == 0:
+            raise ImageError("record starts a catalog node; not supported")
+        recs = self.records(node)
+        del recs[i]
+        self.write_node(node_no, self.build_node(node, recs))
+        self._bump_leaf_records(-1)
+        return True
+
+    def replace(self, key, new_rec):
+        node_no, node, i, rec = self.lookup(key)
+        assert len(new_rec) == len(rec)
+        recs = self.records(node)
+        recs[i] = new_rec
+        self.write_node(node_no, self.build_node(node, recs))
+
+    def _bump_leaf_records(self, delta):
+        header = self.read_node(0)
+        n = struct.unpack(">I", header[20:24])[0]
+        struct.pack_into(">I", header, 20, n + delta)
+        self.write_node(0, header)
+
+    # -- allocation bitmap
+    def _bitmap(self):
+        nbytes = (self.total_blocks + 7) // 8
+        out = bytearray()
+        for start, count in self.alloc_ext:
+            if count and len(out) < nbytes:
+                out += self._read(self.base + start * self.bs, count * self.bs)
+        return out[:nbytes]
+
+    def alloc_block(self):
+        bitmap = self._bitmap()
+        middle = len(bitmap) // 2               # away from the catalog and system files
+        for lo, hi in ((middle, len(bitmap)), (0, middle)):
+            for i in range(lo, hi):
+                byte = bitmap[i]
+                if byte == 0xFF:
+                    continue
+                for bit in range(8):
+                    blk = i * 8 + bit
+                    if blk < self.total_blocks and not byte & (0x80 >> bit):
+                        off = self._fork_offset(self.alloc_ext, i)
+                        self._write(off, bytes([byte | (0x80 >> bit)]))
+                        return blk
+        raise ImageError("disk is full")
+
+    def free_block(self, blk):
+        off = self._fork_offset(self.alloc_ext, blk // 8)
+        byte = self._read(off, 1)[0]
+        self._write(off, bytes([byte & ~(0x80 >> (blk % 8)) & 0xFF]))
+
+    # -- volume header
+    def update_header(self, files=0, free=0, next_id=0):
+        vh = self.vh
+        for off, delta in ((32, files), (48, free), (64, next_id), (68, 1)):
+            struct.pack_into(">I", vh, off, struct.unpack(">I", vh[off:off + 4])[0] + delta)
+        struct.pack_into(">I", vh, 20, hfs_now())
+        self._write(self.base + 1024, vh)
+        alt = self.base + self.total_blocks * self.bs - 1024
+        self._write(alt, vh)
+
+    # -- commit with undo log
+    def commit(self, verify=None):
+        undo = self.path + ".undo"
+        with open(undo, "wb") as u:
+            for off, data in sorted(self.writes.items()):
+                self.f.seek(off)
+                old = self.f.read(len(data))
+                u.write(struct.pack(">QI", off, len(old)) + old)
+            u.flush()
+            os.fsync(u.fileno())
+        try:
+            for off, data in sorted(self.writes.items()):
+                self.f.seek(off)
+                self.f.write(data)
+            self.f.flush()
+            os.fsync(self.f.fileno())
+            if verify and not verify():
+                raise ImageError("verification failed")
+        except Exception:
+            rollback(self.path)
+            raise
+        os.remove(undo)
+        self.writes = {}
+
+
+def rollback(path):
+    undo = path + ".undo"
+    if not os.path.exists(undo):
+        return False
+    with open(undo, "rb") as u, open(path, "r+b") as f:
+        while True:
+            head = u.read(12)
+            if len(head) < 12:
+                break
+            off, n = struct.unpack(">QI", head)
+            f.seek(off)
+            f.write(u.read(n))
+    os.remove(undo)
+    return True
+
+
+def utf16_name(name):
+    raw = name.encode("utf-16-be")
+    return struct.pack(">H", len(raw) // 2) + raw
+
+
+def cat_key(parent, name):
+    body = struct.pack(">I", parent) + utf16_name(name)
+    return struct.pack(">H", len(body)) + body
+
+
+# ---------------------------------------------------------------- alias + resource fork
+
+def pstr(s, size):
+    raw = s.encode("mac_roman", "replace")[:size - 1]
+    return (bytes([len(raw)]) + raw).ljust(size, b"\0")
+
+
+def build_alias(vol_name, vol_date, fs_type, disk_type, parent_id, name, cnid, created,
+                ftype, creator, path, parent_name):
+    rec = bytearray()
+    rec += struct.pack(">h", 0)                       # kind: file
+    rec += pstr(vol_name, 28)
+    rec += struct.pack(">I", vol_date)
+    rec += fs_type
+    rec += struct.pack(">h", disk_type)
+    rec += struct.pack(">I", parent_id)
+    rec += pstr(name, 64)
+    rec += struct.pack(">II", cnid, created)
+    rec += ftype + creator
+    rec += struct.pack(">hhIH", -1, -1, 0, 0)
+    rec += b"\0" * 10
+
+    def tag(t, data):
+        out = struct.pack(">hH", t, len(data)) + data
+        return out + (b"\0" if len(data) & 1 else b"")
+
+    rec += tag(0, parent_name.encode("mac_roman", "replace"))
+    rec += tag(2, path.encode("mac_roman", "replace"))
+    rec += struct.pack(">hH", -1, 0)
+    head = b"\0\0\0\0" + struct.pack(">HH", 8 + len(rec), 2)
+    return head + bytes(rec)
+
+
+def build_resource_fork(rtype, rid, data):
+    data_off = 256
+    body = struct.pack(">I", len(data)) + data
+    map_off = data_off + len(body)
+    type_list = struct.pack(">H", 0) + rtype + struct.pack(">HH", 0, 2 + 8)
+    ref_list = struct.pack(">hhI", rid, -1, 0) + struct.pack(">I", 0)
+    rmap = bytearray(16 + 4 + 2 + 2 + 2 + 2)
+    rmap += type_list + ref_list
+    map_len = len(rmap)
+    header = struct.pack(">IIII", data_off, map_off, len(body), map_len)
+    rmap[0:16] = header
+    struct.pack_into(">HH", rmap, 24, 28, map_len)   # type list / name list offsets
+    out = bytearray(header.ljust(256, b"\0")) + body + rmap
+    return bytes(out)
+
+
+def alias_for(image_path, app_path):
+    """Alias bytes for the program at app_path ("Vol:Folder:App") in image_path."""
+    cat = first_catalog(image_path)
+    entry = cat.find(app_path)
+    if not entry:
+        raise ImageError('"%s" was not found on %s' % (app_path, os.path.basename(image_path)))
+    parent = cat.folders.get(entry.parent)
+    return build_alias(cat.volume_name, cat.create_date, b"H+" if cat.kind == "hfsplus" else b"\0\0",
+                       0 if image_path.lower().endswith((".dsk", ".hfv", ".hda")) else 5,
+                       entry.parent, entry.name, entry.cnid, entry.created, entry.ftype,
+                       entry.creator, app_path, parent.name if parent else "")
+
+
+def set_autostart(system_disk, image, app_path):
+    """Point (creating it once) the Startup Items alias at a program, or at the
+    Finder when image is "-" (which just brings the desktop forward)."""
+    rollback(system_disk)
+    sys_cat = first_catalog(system_disk)
+    sys_ids = sys_cat.system_folder_ids()
+    sys_folder = sys_cat.blessed if sys_cat.blessed in sys_cat.folders else next(iter(sys_ids), None)
+    if not sys_folder:
+        raise ImageError("Mac OS is not installed on the system disk")
+    startup = [c for c, e in sys_cat.folders.items() if e.parent == sys_folder and e.name in STARTUP_ITEMS_NAMES]
+    if not startup:
+        raise ImageError("no Startup Items folder in the System Folder")
+    startup = startup[0]
+
+    if image == "-":
+        finder = next((e for e in sys_cat.files if e.parent == sys_folder and e.name == "Finder"), None)
+        if not finder:
+            raise ImageError("Finder not found")
+        alias = alias_for(system_disk, sys_cat.path_of(finder))
+    else:
+        alias = alias_for(image, app_path)
+    rsrc = build_resource_fork(b"alis", 0, alias)
+
+    w = HFSPlusWriter(system_disk)
+    found = w.lookup((startup, AUTOSTART_NAME))
+    if not found:
+        blk = w.alloc_block()
+        if len(rsrc) > w.bs:
+            raise ImageError("alias too large")
+        file_id = struct.unpack(">I", w.vh[64:68])[0]
+        now = hfs_now()
+        body = bytearray(248)
+        struct.pack_into(">hHII", body, 0, 2, 0x0002, 0, file_id)
+        struct.pack_into(">IIIII", body, 12, now, now, now, now, 0)
+        body[48:52], body[52:56] = b"adrp", b"MACS"
+        struct.pack_into(">H", body, 56, 0x8000)      # kIsAlias
+        struct.pack_into(">QIIII", body, 168, len(rsrc), 0, 1, blk, 1)
+        w.insert(cat_key(startup, AUTOSTART_NAME) + bytes(body))
+        thread = struct.pack(">hhI", 4, 0, startup) + utf16_name(AUTOSTART_NAME)
+        w.insert(cat_key(file_id, "") + thread)
+        # one more item in Startup Items
+        fnode, folder_node, fi, frec = w.lookup((sys_cat.folders[startup].parent, sys_cat.folders[startup].name))
+        klen = struct.unpack(">H", frec[0:2])[0]
+        frec = bytearray(frec)
+        b = 2 + klen
+        struct.pack_into(">I", frec, b + 4, struct.unpack(">I", frec[b + 4:b + 8])[0] + 1)
+        w.replace((sys_cat.folders[startup].parent, sys_cat.folders[startup].name), bytes(frec))
+        w.update_header(files=1, free=-1, next_id=1)
+        w._write(w.base + blk * w.bs, rsrc.ljust(w.bs, b"\0"))
+    else:
+        node_no, node, i, rec = found
+        klen = struct.unpack(">H", rec[0:2])[0]
+        body = bytearray(rec[2 + klen:])
+        start, count = struct.unpack(">II", body[184:192])
+        if not count or len(rsrc) > count * w.bs:
+            raise ImageError("autostart alias has no room")
+        struct.pack_into(">Q", body, 168, len(rsrc))
+        w.replace((startup, AUTOSTART_NAME), rec[:2 + klen] + bytes(body))
+        w._write(w.base + start * w.bs, rsrc.ljust(count * w.bs, b"\0"))
+
+    def verify():
+        cat = first_catalog(system_disk)
+        return any(e.parent == startup and e.name == AUTOSTART_NAME for e in cat.files)
+
+    w.commit(verify)
+
+
+def remove_autostart(system_disk):
+    rollback(system_disk)
+    sys_cat = first_catalog(system_disk)
+    item = next((e for e in sys_cat.files if e.name == AUTOSTART_NAME), None)
+    if not item:
+        return
+    w = HFSPlusWriter(system_disk)
+    _n, _node, _i, rec = w.lookup((item.parent, item.name))
+    klen = struct.unpack(">H", rec[0:2])[0]
+    body = rec[2 + klen:]
+    start, count = struct.unpack(">II", body[184:192])
+    w.delete((item.parent, item.name))
+    w.delete((item.cnid, ""))
+    folder = sys_cat.folders[item.parent]
+    _n, _node, _i, frec = w.lookup((folder.parent, folder.name))
+    klen = struct.unpack(">H", frec[0:2])[0]
+    frec = bytearray(frec)
+    b = 2 + klen
+    struct.pack_into(">I", frec, b + 4, max(0, struct.unpack(">I", frec[b + 4:b + 8])[0] - 1))
+    w.replace((folder.parent, folder.name), bytes(frec))
+    for blk in range(start, start + count):
+        w.free_block(blk)
+    w.update_header(files=-1, free=count)
+    w.commit(lambda: not any(e.name == AUTOSTART_NAME for e in first_catalog(system_disk).files))
+
+
+# ---------------------------------------------------------------- blank disks
+
+def write_blank(template, dst, name=None):
+    """Template: b'SSBLANK1', u64 size, then (u64 offset, u32 len, data)* blocks.
+    The new disk gets its own name and creation date so Mac OS (and aliases)
+    can tell disks apart."""
     with lzma.open(template, "rb") if template.endswith(".xz") else open(template, "rb") as t:
         if t.read(8) != b"SSBLANK1":
             raise ImageError("bad blank disk template")
@@ -347,11 +873,39 @@ def write_blank(template, dst):
                 off, n = struct.unpack(">QI", head)
                 out.seek(off)
                 out.write(t.read(n))
+    if name:
+        rename_volume(tmp, name)
     os.replace(tmp, dst)
 
 
+def safe_volume_name(name):
+    name = re.sub(r"[:\x00-\x1f]", " ", name).strip() or "Untitled"
+    return name.encode("mac_roman", "replace")[:27].decode("mac_roman")
+
+
+def rename_volume(path, name):
+    """Rename a freshly made blank HFS+ disk and give it a new creation date."""
+    name = safe_volume_name(name)
+    w = HFSPlusWriter(path)
+    if w.depth != 1:
+        raise ImageError("only a freshly made blank disk can be renamed")
+    found = w.lookup((1, first_catalog(path).volume_name))
+    if not found:
+        raise ImageError("root folder not found")
+    node_no, node, i, rec = found
+    recs = w.records(node)
+    klen = struct.unpack(">H", rec[0:2])[0]
+    recs[i] = cat_key(1, name) + rec[2 + klen:]
+    for j, r in enumerate(recs):                       # root folder thread
+        if w.rec_key(r) == (2, ""):
+            recs[j] = r[:8 + 8] + utf16_name(name)
+    w.write_node(node_no, w.build_node(node, recs))
+    struct.pack_into(">I", w.vh, 16, hfs_now() - time.timezone + int.from_bytes(os.urandom(2), "big") % 3600)
+    w.update_header()
+    w.commit(lambda: first_catalog(path).volume_name == name)
+
+
 def make_template(src, dst, block=4096):
-    """Build a template from a formatted blank image (used when packaging)."""
     size = os.path.getsize(src)
     with open(src, "rb") as f, lzma.open(dst, "wb") as out:
         out.write(b"SSBLANK1" + struct.pack(">Q", size))
@@ -365,28 +919,47 @@ def make_template(src, dst, block=4096):
             off += len(data)
 
 
+# ---------------------------------------------------------------- main
+
 def main(argv):
     if len(argv) < 3:
         print(__doc__)
         return 2
-    cmd = argv[1]
+    cmd, args = argv[1], argv[2:]
     try:
         if cmd == "kind":
-            print(kind_of(argv[2]))
+            print(kind_of(args[0]))
         elif cmd == "convert":
-            convert_udif(argv[2], argv[3])
+            convert_udif(args[0], args[1])
         elif cmd == "extract-rom":
-            extract_rom(argv[2], argv[3])
+            extract_rom(args[0], args[1])
         elif cmd == "has-system":
-            return 0 if has_system(argv[2]) else 1
+            return 0 if has_system(args[0]) else 1
+        elif cmd == "volname":
+            print(first_catalog(args[0]).volume_name)
+        elif cmd == "apps":
+            cat = first_catalog(args[0])
+            for e in cat.applications():
+                if "--games" in args and NOT_GAMES.search(e.name):
+                    continue
+                print(cat.path_of(e))
         elif cmd == "blank":
-            write_blank(argv[2], argv[3])
+            write_blank(args[0], args[1], args[2] if len(args) > 2 else None)
+        elif cmd == "is-macbinary":
+            return 0 if is_macbinary(args[0]) else 1
+        elif cmd == "autostart":
+            if args[1] == "-":
+                set_autostart(args[0], "-", None)
+            else:
+                set_autostart(args[0], args[1], args[2])
+        elif cmd == "autostart-remove":
+            remove_autostart(args[0])
         elif cmd == "make-template":
-            make_template(argv[2], argv[3])
+            make_template(args[0], args[1])
         else:
             print(__doc__)
             return 2
-    except (ImageError, OSError, ValueError, struct.error, zlib.error, lzma.LZMAError) as e:
+    except (ImageError, OSError, ValueError, struct.error, zlib.error, lzma.LZMAError, IndexError, TypeError) as e:
         print("ERROR: %s" % e, file=sys.stderr)
         return 1
     return 0
