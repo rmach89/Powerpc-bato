@@ -1,0 +1,121 @@
+#!/bin/bash
+# SheepShaver setup: prepares Mac OS from the user's own install CD image.
+#
+#   setup [PATH|URL]   use this Mac OS 9 CD image (.iso .toast .cdr .img .dmg),
+#                      a file on this machine or a link to the user's own copy
+#   setup              look for one in /userdata/bios/sheepshaver
+#   setup --quiet      the same, with less output (used by launcher --setup)
+#
+# It copies or downloads the image into /userdata/bios/sheepshaver, converts a
+# .dmg to a plain image, copies the "Mac OS ROM" file out of it, and creates a
+# blank, ready-formatted 4 GB "Macintosh HD" (System.dsk). Then
+# F1 > Applications > SheepShaver Setup boots the CD so Mac OS can be
+# installed on it. Nothing is downloaded unless you give a link.
+
+ADDON_DIR="/userdata/system/add-ons/sheepshaver"
+BIOS_DIR="/userdata/bios/sheepshaver"
+MACIMAGE="${ADDON_DIR}/macimage.py"
+BLANK="${ADDON_DIR}/blank-hfsplus-4g.bin.xz"
+
+quiet=false
+source=""
+for arg in "$@"; do
+    case "${arg}" in
+        --quiet) quiet=true ;;
+        -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+        *) source="${arg}" ;;
+    esac
+done
+
+say() { [ "${quiet}" = "true" ] || echo "$*"; }
+fail() { echo "ERROR: $*" >&2; exit 1; }
+macimage() { python3 "${MACIMAGE}" "$@"; }
+
+mkdir -p "${BIOS_DIR}"
+
+find_rom() {
+    local name
+    for name in "Mac OS ROM" "Mac_OS_ROM" "MacOSROM" "macos.rom" "newworld86.rom" "mac_os.rom" "rom"; do
+        [ -f "${BIOS_DIR}/${name}" ] && { echo "${BIOS_DIR}/${name}"; return 0; }
+    done
+    find "${BIOS_DIR}" -maxdepth 1 -type f -iname '*.rom' | sort | head -n1
+}
+
+# CD images in the bios folder (not the system disk or ROM)
+cd_images() {
+    find "${BIOS_DIR}" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.toast' -o -iname '*.cdr' -o -iname '*.dmg' -o -iname '*.img' \) | sort
+}
+
+# 1. Bring the image the user pointed to into the bios folder
+if [ -n "${source}" ]; then
+    case "${source}" in
+        http://*|https://*|ftp://*)
+            name="$(basename "${source%%\?*}")"
+            name="$(printf '%s' "${name}" | sed 's/%20/ /g')"
+            [ -n "${name}" ] && [ "${name}" != "/" ] || name="MacOS.iso"
+            target="${BIOS_DIR}/${name}"
+            say "Downloading ${source}..."
+            wget -q --show-progress -O "${target}.part" "${source}" || { rm -f "${target}.part"; fail "Download failed."; }
+            mv -f "${target}.part" "${target}"
+            ;;
+        *)
+            [ -f "${source}" ] || fail "File not found: ${source}"
+            target="${BIOS_DIR}/$(basename "${source}")"
+            if [ "$(readlink -f "${source}")" != "$(readlink -f "${target}")" ]; then
+                say "Copying $(basename "${source}") to ${BIOS_DIR}..."
+                cp -f "${source}" "${target}.part" && mv -f "${target}.part" "${target}" || fail "Copy failed."
+            fi
+            ;;
+    esac
+fi
+
+# 2. Convert .dmg images to plain images SheepShaver can read as a CD
+while IFS= read -r image; do
+    [ "$(macimage kind "${image}")" = "udif" ] || continue
+    converted="${image%.*}.toast"
+    if [ ! -f "${converted}" ]; then
+        say "Converting $(basename "${image}") to $(basename "${converted}")..."
+        macimage convert "${image}" "${converted}" || fail "Could not convert $(basename "${image}")."
+    fi
+done < <(cd_images)
+
+# 3. Copy the Mac OS ROM out of the CD image
+rom="$(find_rom)"
+if [ -z "${rom}" ]; then
+    while IFS= read -r image; do
+        case "$(macimage kind "${image}")" in hfs|hfsplus) ;; *) continue ;; esac
+        if macimage extract-rom "${image}" "${BIOS_DIR}/Mac OS ROM" 2>/dev/null; then
+            rom="${BIOS_DIR}/Mac OS ROM"
+            say "Copied the Mac OS ROM from $(basename "${image}")."
+            break
+        fi
+    done < <(cd_images)
+fi
+[ -n "${rom}" ] || fail "No Mac OS ROM found. Put a Mac OS 9 install CD image (or the \"Mac OS ROM\" file from one) in ${BIOS_DIR}."
+
+# 4. A blank, formatted Mac hard disk to install Mac OS on
+system_disk=""
+for name in System.dsk MacOS9.dsk "Mac OS 9.dsk"; do
+    [ -f "${BIOS_DIR}/${name}" ] && { system_disk="${BIOS_DIR}/${name}"; break; }
+done
+if [ -z "${system_disk}" ]; then
+    system_disk="${BIOS_DIR}/System.dsk"
+    say "Creating a blank 4 GB Mac disk (Macintosh HD)..."
+    macimage blank "${BLANK}" "${system_disk}" || {
+        say "Could not write a formatted disk; creating an empty one (Mac OS will ask to initialize it)."
+        truncate -s 4G "${system_disk}"
+    }
+fi
+
+if macimage has-system "${system_disk}"; then
+    say "Mac OS is installed on $(basename "${system_disk}"). Your Power Macintosh is ready to play."
+else
+    if [ -z "$(find "${BIOS_DIR}" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.toast' -o -iname '*.cdr' \) | head -n1)" ]; then
+        say "The Mac OS ROM is ready, but there is no install CD image to boot. Add one to ${BIOS_DIR}."
+    else
+        say "Ready to install. Open F1 > Applications > SheepShaver Setup, then in Mac OS:"
+        say "  open the CD, run \"Mac OS Install\", choose \"Macintosh HD\" and click Start."
+        say "When it finishes, choose Special > Shut Down."
+    fi
+fi
+exit 0

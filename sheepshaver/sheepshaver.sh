@@ -6,8 +6,9 @@
 #
 # Files:  /userdata/system/add-ons/sheepshaver   (emulator, launcher, links source)
 #         /userdata/system/services/sheepshaver  (links them into the system at boot)
-# You add: /userdata/bios/sheepshaver/"Mac OS ROM" (from a Mac OS 9 CD)
-#          /userdata/bios/sheepshaver/<Mac OS 9.0.4 install CD>.iso (for setup)
+# Mac OS: the user's own Mac OS 9 install CD image (.iso .toast .cdr .img .dmg).
+#         Asked for here (path or link), or SHEEPSHAVER_OS=<path or link>, or
+#         dropped in /userdata/bios/sheepshaver later. The ROM is taken from it.
 # Games:  /userdata/roms/powerpc
 #
 # Testing from a local copy of this folder: SHEEPSHAVER_SRC=/path/to/sheepshaver bash sheepshaver.sh
@@ -69,7 +70,10 @@ mv -f "${WORK_DIR}/SheepShaver" "${ADDON_DIR}/SheepShaver"
 rm -rf "${WORK_DIR}"
 
 fetch extra/launcher "${ADDON_DIR}/launcher"
-chmod +x "${ADDON_DIR}/launcher"
+fetch extra/setup "${ADDON_DIR}/setup"
+fetch extra/macimage.py "${ADDON_DIR}/macimage.py"
+fetch extra/blank-hfsplus-4g.bin.xz "${ADDON_DIR}/blank-hfsplus-4g.bin.xz"
+chmod +x "${ADDON_DIR}/launcher" "${ADDON_DIR}/setup"
 fetch extra/COPYING "${ADDON_DIR}/COPYING"
 fetch extra/sheepshaver-logo.png "${ADDON_DIR}/sheepshaver-logo.png"
 
@@ -104,16 +108,20 @@ if [ ! -e "${ROM_DIR}/Mac OS 9.sheep" ]; then
 EOF
 fi
 cat > "${BIOS_DIR}/_put_files_here.txt" <<'EOF'
-SheepShaver (Power Macintosh) needs:
+SheepShaver (Power Macintosh) needs your own copy of Mac OS 9 (9.0.4 or earlier).
 
-  Mac OS ROM   The "Mac OS ROM" file from the System Folder of a Mac OS 9 CD
-               (a New World ROM). Names also accepted: newworld86.rom, *.rom
+Put your Mac OS 9 install CD image here (.iso .toast .cdr .img or .dmg) and
+open F1 > Applications > SheepShaver Setup. Automatically, it:
+  - converts a .dmg to a .toast SheepShaver can read
+  - copies the "Mac OS ROM" file out of the CD
+  - creates System.dsk, a blank formatted 4 GB "Macintosh HD"
+  - boots the CD. Run "Mac OS Install", pick Macintosh HD, click Start,
+    then Special > Shut Down when it is done.
+From a terminal you can also run:
+  /userdata/system/add-ons/sheepshaver/setup /path/to/your/image.iso
 
-  System.dsk   Your Mac OS 9.0.4 system disk. To make one, put a Mac OS 9.0.4
-               install CD image (.iso/.toast/.cdr) here and open
-               F1 > Applications > SheepShaver Setup. It creates a blank
-               System.dsk, boots the CD; initialize the disk and install.
-               Remove the CD image here when done.
+Already have a SheepShaver Mac OS disk? Name it System.dsk and put it here
+with its "Mac OS ROM" file.
 
 Files shared with the Mac (the "Unix" disk): /userdata/saves/powerpc/shared
 EOF
@@ -124,9 +132,24 @@ chmod +x "${SERVICE}"
 batocera-services enable sheepshaver
 batocera-services start sheepshaver || "${SERVICE}" start
 
+# Mac OS: the user's own install CD image. SHEEPSHAVER_OS=<path or link>, or
+# asked here. Blank skips it; it can be dropped in the bios folder later.
+os_image="${SHEEPSHAVER_OS:-}"
+if [ -z "${os_image}" ] && [ -z "$(find "${BIOS_DIR}" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.toast' -o -iname '*.cdr' -o -iname '*.dmg' \) 2>/dev/null | head -n1)" ] \
+        && command -v dialog >/dev/null 2>&1 && [ -r /dev/tty ]; then
+    os_image="$(dialog --title "${APP_NAME}: Mac OS" --timeout 300 --inputbox \
+        "SheepShaver needs your own Mac OS 9 (9.0.4 or earlier) install CD image.\n\nEnter its path on this machine (e.g. /userdata/MacOS904.iso) or a link to your copy (.iso .toast .cdr .img .dmg).\n\nLeave blank to skip: you can put it in ${BIOS_DIR} later." \
+        16 70 3>&1 1>&2 2>&3 < /dev/tty)"
+    clear
+fi
+
 echo
 echo "${APP_NAME} is installed."
-echo "Next: put the Mac OS ROM file (and a Mac OS 9.0.4 install CD image) in ${BIOS_DIR},"
-echo "then run F1 > Applications > SheepShaver Setup to install Mac OS 9."
+if [ -n "${os_image}" ] || [ -n "$(find "${BIOS_DIR}" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.toast' -o -iname '*.cdr' -o -iname '*.dmg' \) | head -n1)" ]; then
+    "${ADDON_DIR}/setup" ${os_image:+"${os_image}"} || echo "Mac OS setup did not finish; see the message above. Run ${ADDON_DIR}/setup again any time."
+else
+    echo "Next: put your Mac OS 9 install CD image in ${BIOS_DIR}"
+    echo "and open F1 > Applications > SheepShaver Setup. The ROM is taken from it automatically."
+fi
 killall -9 emulationstation
 exit 0

@@ -75,25 +75,26 @@ fail() {
 }
 
 [ -x "${BIN}" ] || fail "SheepShaver is not installed (${BIN} missing)."
-[ -n "${mac_rom}" ] || fail "No Mac OS ROM in ${BIOS_DIR}. Copy the 'Mac OS ROM' file from a Mac OS 9 CD there."
 
 cd_boot=false
 cdroms=()
 if [ "${setup}" = "true" ]; then
-    # Setup: create a blank 2 GB system disk if there is none (the Mac OS 9
-    # installer asks to initialize it), and boot from any installer CD image
-    # in the bios folder.
-    if [ -z "${system_disk}" ]; then
-        system_disk="${BIOS_DIR}/System.dsk"
-        echo "Creating blank system disk ${system_disk}..."
-        truncate -s 2G "${system_disk}" || dd if=/dev/zero of="${system_disk}" bs=1M count=2048
-    fi
+    # Setup: get the ROM out of the user's install CD image, convert a .dmg,
+    # create a formatted blank Macintosh HD, then boot the CD to install Mac OS
+    # (or boot the disk once Mac OS is on it).
+    setup_out="$("${ADDON_DIR}/setup" --quiet 2>&1)" || fail "$(echo "${setup_out}" | tail -n1 | sed 's/^ERROR: //')"
+    [ -n "${setup_out}" ] && echo "${setup_out}"
+    mac_rom="$(find "${BIOS_DIR}" -maxdepth 1 -type f \( -name 'Mac OS ROM' -o -iname '*.rom' \) | sort | head -n1)"
+    [ -n "${system_disk}" ] || system_disk="${BIOS_DIR}/System.dsk"
     while IFS= read -r cd; do cdroms+=("${cd}"); done < <(find "${BIOS_DIR}" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.toast' -o -iname '*.cdr' \) | sort)
-    [ "${#cdroms[@]}" -gt 0 ] && cd_boot=true
+    if [ "${#cdroms[@]}" -gt 0 ] && ! python3 "${ADDON_DIR}/macimage.py" has-system "${system_disk}"; then
+        cd_boot=true
+    fi
 else
-    [ -n "${system_disk}" ] || fail "No Mac OS system disk in ${BIOS_DIR}. Run F1 > Applications > SheepShaver Setup to install Mac OS 9 first."
+    [ -n "${system_disk}" ] || fail "No Mac OS system disk in ${BIOS_DIR}. Put your Mac OS 9 CD image there and run F1 > Applications > SheepShaver Setup."
     [ "$(conf_get sheepshaver_cdboot 0)" = "1" ] && cd_boot=true
 fi
+[ -n "${mac_rom}" ] || fail "No Mac OS ROM in ${BIOS_DIR}. Put your Mac OS 9 CD image there and run F1 > Applications > SheepShaver Setup."
 
 # Screen: fullscreen at the Mac resolution (scaled, aspect kept); the setup
 # runs in a window on the desktop.
