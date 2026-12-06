@@ -1,0 +1,187 @@
+#!/bin/bash
+# SheepShaver launcher for Batocera (BUA add-on).
+#
+# Called by the sheepshaver generator (Batocera 40-43) or the batocera-launch
+# emulator (Batocera 44+) with the selected game, or with --setup from
+# F1 > Applications > SheepShaver Setup.
+#
+# Games (in /userdata/roms/powerpc):
+#   *.dsk *.img *.hfv *.hda *.dmg   mounted as an extra hard disk
+#   *.iso *.toast *.cdr *.bin       mounted as a CD-ROM
+#   *.sheep                         a text file of SheepShaver prefs lines
+#                                   (e.g. "disk Bugdom.dsk"); paths are relative
+#                                   to the .sheep file. Empty = just boot Mac OS.
+# Mac OS boots from the system disk in /userdata/bios/sheepshaver.
+
+ADDON_DIR="/userdata/system/add-ons/sheepshaver"
+BIN="${ADDON_DIR}/SheepShaver"
+BIOS_DIR="/userdata/bios/sheepshaver"
+SAVES_DIR="/userdata/saves/powerpc"
+SHARED_DIR="${SAVES_DIR}/shared"
+PREFS="${SAVES_DIR}/sheepshaver_prefs"
+CONF="/userdata/system/batocera.conf"
+LOG="/userdata/system/logs/sheepshaver.log"
+SYSTEM="powerpc"
+
+mkdir -p "${SAVES_DIR}" "${SHARED_DIR}" "${BIOS_DIR}" "$(dirname "${LOG}")"
+exec > >(tee "${LOG}") 2>&1
+
+setup=false
+rom=""
+case "${1-}" in
+    --setup) setup=true ;;
+    "") echo "Usage: launcher <game> | --setup"; exit 2 ;;
+    *) rom="$1" ;;
+esac
+
+# Setting lookup: generator env (SHEEPSHAVER_<KEY>) > per-game > system > default.
+# ES writes per-game settings as powerpc["Game.dsk"].key=value.
+conf_get() {
+    local key="$1" default="$2" env_name value game
+    env_name="SHEEPSHAVER_${key#sheepshaver_}"
+    env_name="${env_name^^}"
+    value="${!env_name}"
+    if [ -z "${value}" ] && [ -f "${CONF}" ]; then
+        if [ -n "${rom}" ]; then
+            game="$(basename "${rom}")"
+            value="$(awk -v p="${SYSTEM}[\"${game}\"].${key}=" 'index($0, p) == 1 { v = substr($0, length(p) + 1) } END { print v }' "${CONF}")"
+        fi
+        [ -n "${value}" ] || value="$(awk -v p="${SYSTEM}.${key}=" 'index($0, p) == 1 { v = substr($0, length(p) + 1) } END { print v }' "${CONF}")"
+    fi
+    [ -n "${value}" ] && [ "${value}" != "auto" ] || value="${default}"
+    echo "${value}"
+}
+
+bool() { [ "$1" = "1" ] || [ "$1" = "true" ] && echo true || echo false; }
+
+# Mac OS ROM file (the "Mac OS ROM" file from a Mac OS 9 CD's System Folder)
+mac_rom=""
+for name in "Mac OS ROM" "Mac_OS_ROM" "MacOSROM" "macos.rom" "newworld86.rom" "mac_os.rom" "rom"; do
+    [ -f "${BIOS_DIR}/${name}" ] && { mac_rom="${BIOS_DIR}/${name}"; break; }
+done
+[ -n "${mac_rom}" ] || mac_rom="$(find "${BIOS_DIR}" -maxdepth 1 -type f -iname '*.rom' | sort | head -n1)"
+
+# System (boot) disk
+system_disk=""
+for name in System.dsk MacOS9.dsk "Mac OS 9.dsk"; do
+    [ -f "${BIOS_DIR}/${name}" ] && { system_disk="${BIOS_DIR}/${name}"; break; }
+done
+[ -n "${system_disk}" ] || system_disk="$(find "${BIOS_DIR}" -maxdepth 1 -type f \( -iname '*.dsk' -o -iname '*.img' -o -iname '*.hfv' -o -iname '*.hda' \) | sort | head -n1)"
+
+fail() {
+    echo "ERROR: $1"
+    if command -v batocera-notify >/dev/null 2>&1; then batocera-notify "SheepShaver: $1" 2>/dev/null; fi
+    exit 1
+}
+
+[ -x "${BIN}" ] || fail "SheepShaver is not installed (${BIN} missing)."
+[ -n "${mac_rom}" ] || fail "No Mac OS ROM in ${BIOS_DIR}. Copy the 'Mac OS ROM' file from a Mac OS 9 CD there."
+
+cd_boot=false
+cdroms=()
+if [ "${setup}" = "true" ]; then
+    # Setup: create a blank 2 GB system disk if there is none (the Mac OS 9
+    # installer asks to initialize it), and boot from any installer CD image
+    # in the bios folder.
+    if [ -z "${system_disk}" ]; then
+        system_disk="${BIOS_DIR}/System.dsk"
+        echo "Creating blank system disk ${system_disk}..."
+        truncate -s 2G "${system_disk}" || dd if=/dev/zero of="${system_disk}" bs=1M count=2048
+    fi
+    while IFS= read -r cd; do cdroms+=("${cd}"); done < <(find "${BIOS_DIR}" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.toast' -o -iname '*.cdr' \) | sort)
+    [ "${#cdroms[@]}" -gt 0 ] && cd_boot=true
+else
+    [ -n "${system_disk}" ] || fail "No Mac OS system disk in ${BIOS_DIR}. Run F1 > Applications > SheepShaver Setup to install Mac OS 9 first."
+    [ "$(conf_get sheepshaver_cdboot 0)" = "1" ] && cd_boot=true
+fi
+
+# Screen: fullscreen at the Mac resolution (scaled, aspect kept); the setup
+# runs in a window on the desktop.
+resolution="$(conf_get sheepshaver_resolution 1024x768)"
+if [ "${resolution}" = "native" ]; then
+    resolution="${SHEEPSHAVER_SCREEN:-$(batocera-resolution currentResolution 2>/dev/null)}"
+    [[ "${resolution}" =~ ^[0-9]+x[0-9]+$ ]] || resolution="1024x768"
+fi
+width="${resolution%x*}"
+height="${resolution#*x}"
+if [ "${setup}" = "true" ]; then screen="win/1024/768"; else screen="dga/${width}/${height}"; fi
+
+ram_mb="$(conf_get sheepshaver_ram 256)"
+[[ "${ram_mb}" =~ ^[0-9]+$ ]] || ram_mb=256
+
+# Write this launch's prefs. SheepShaver keeps its NVRAM next to the prefs file.
+{
+    echo "rom ${mac_rom}"
+    echo "disk ${system_disk}"
+    echo "extfs ${SHARED_DIR}"
+    echo "screen ${screen}"
+    echo "ramsize $((ram_mb * 1024 * 1024))"
+    echo "jit $(bool "$(conf_get sheepshaver_jit 1)")"
+    echo "nosound $([ "$(conf_get sheepshaver_sound 1)" = "1" ] && echo false || echo true)"
+    echo "idlewait $(bool "$(conf_get sheepshaver_idlewait 1)")"
+    echo "scale_integer $(bool "$(conf_get sheepshaver_integer_scale 0)")"
+    echo "scale_nearest $(bool "$(conf_get sheepshaver_integer_scale 0)")"
+    echo "gfxaccel true"
+    echo "frameskip 0"
+    echo "nogui true"
+    echo "nonet false"
+    echo "ether slirp"
+    echo "keycodes false"
+    echo "nocdrom false"
+    for cd in "${cdroms[@]}"; do echo "cdrom ${cd}"; done
+
+    if [ -n "${rom}" ]; then
+        rom_dir="$(dirname "${rom}")"
+        case "${rom,,}" in
+            *.sheep)
+                # Prefs lines from the .sheep file, with paths made absolute
+                while IFS= read -r line || [ -n "${line}" ]; do
+                    line="${line%$'\r'}"
+                    key="${line%%[[:space:]]*}"
+                    value="${line#"${key}"}"
+                    value="${value#"${value%%[![:space:]]*}"}"
+                    case "${key}" in
+                        ""|\#*|\;*) continue ;;
+                        disk|cdrom|floppy|extfs|rom)
+                            [ "${value:0:1}" = "/" ] || value="${rom_dir}/${value}"
+                            ;;
+                    esac
+                    echo "${key} ${value}"
+                done < "${rom}"
+                ;;
+            *.iso|*.toast|*.cdr|*.bin|*.cue)
+                echo "cdrom ${rom}"
+                ;;
+            *)
+                echo "disk ${rom}"
+                ;;
+        esac
+    fi
+
+    if [ "${cd_boot}" = "true" ]; then
+        echo "bootdriver -62"
+    else
+        echo "bootdriver 0"
+    fi
+} > "${PREFS}"
+
+echo "SheepShaver prefs:"
+cat "${PREFS}"
+echo "----"
+
+# Display: ES sets it; F1 apps inherit it. Fall back to the first X display.
+if [ -z "${DISPLAY}" ] && [ -z "${WAYLAND_DISPLAY}" ] && [ -d /tmp/.X11-unix ]; then
+    export DISPLAY=":$(ls /tmp/.X11-unix | head -n1 | tr -dc 0-9)"
+fi
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+mkdir -p "${XDG_RUNTIME_DIR}" 2>/dev/null
+
+# The Mac needs a visible mouse pointer
+command -v unclutter-remote >/dev/null 2>&1 && unclutter-remote -s
+
+cd "${ADDON_DIR}" || exit 1
+"${BIN}" --config "${PREFS}"
+status=$?
+
+command -v unclutter-remote >/dev/null 2>&1 && unclutter-remote -h
+exit ${status}

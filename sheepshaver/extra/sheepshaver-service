@@ -1,0 +1,161 @@
+#!/bin/bash
+# Batocera service for the SheepShaver add-on (BUA).
+#
+# /usr is rebuilt at every boot, so instead of batocera-save-overlay this
+# service links the add-on's files into the live system on start and removes
+# the links on stop:
+#   - every file in rootfs/ to the same path under /  (pad mapping, F1 entry)
+#   - generator/sheepshaver into configgen's generators (Batocera 40-43)
+#   - the batocera-launch emulator and its entry point into site-packages (44+)
+# It also points the ES system at the right launcher for this Batocera and
+# puts back the powerpc settings in batocera.conf if an update dropped them.
+
+ADDON_NAME="sheepshaver"
+ADDON_DIR="/userdata/system/add-ons/${ADDON_NAME}"
+ROOTFS="${ADDON_DIR}/rootfs"
+GENERATOR_SRC="${ADDON_DIR}/generator/sheepshaver"
+PLUGIN_SRC="${ADDON_DIR}/launch/batocera_launch_sheepshaver"
+DISTINFO_SRC="${ADDON_DIR}/launch/batocera_launch_sheepshaver-1.0.dist-info"
+ES_SYSTEMS="/userdata/system/configs/emulationstation/es_systems_powerpc.cfg"
+CONF="/userdata/system/batocera.conf"
+LOG="/userdata/system/logs/${ADDON_NAME}-service.log"
+
+log() { echo "$(date '+%F %T'): $*" >> "${LOG}"; echo "$*"; }
+
+# link <source> <target>: symlink, backing up anything that was there
+link() {
+    local src="$1" target="$2" cur
+    mkdir -p "$(dirname "${target}")"
+    if [ -L "${target}" ]; then
+        cur="$(readlink "${target}")"
+        [ "${cur}" = "${src}" ] && return 0
+        log "Conflict: ${target} -> ${cur} (expected ${src}). Skipping."
+        return 1
+    elif [ -e "${target}" ]; then
+        log "Backing up ${target} -> ${target}.bak"
+        mv "${target}" "${target}.bak"
+    fi
+    ln -s "${src}" "${target}" && log "Linked ${target}"
+}
+
+# unlink <source> <target>: remove our symlink and restore any backup
+unlink_ours() {
+    local src="$1" target="$2"
+    if [ -L "${target}" ] && [ "$(readlink "${target}")" = "${src}" ]; then
+        rm -f "${target}" && log "Removed ${target}"
+        [ -e "${target}.bak" ] && mv "${target}.bak" "${target}" && log "Restored ${target}"
+    fi
+}
+
+configgen_dir() {
+    python3 -I -c 'import configgen.generators as g; print(list(g.__path__)[0])' 2>/dev/null
+}
+
+has_batocera_launch() {
+    python3 -I -c 'import batocera_launch' >/dev/null 2>&1
+}
+
+site_packages() {
+    python3 -I -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])' 2>/dev/null
+}
+
+set_conf() {
+    grep -q "^$1=" "${CONF}" 2>/dev/null && return 0
+    [ -f "${CONF}" ] && [ -n "$(tail -c1 "${CONF}")" ] && echo >> "${CONF}"
+    echo "$1=$2" >> "${CONF}"
+    log "batocera.conf: added $1=$2"
+}
+
+start() {
+    mkdir -p "$(dirname "${LOG}")"
+    [ -d "${ADDON_DIR}" ] || { log "Add-on not installed (${ADDON_DIR} missing)."; return 1; }
+
+    if [ -d "${ROOTFS}" ]; then
+        while IFS= read -r src; do
+            link "${src}" "${src#"${ROOTFS}"}"
+        done < <(find "${ROOTFS}" -type f)
+    fi
+
+    local gen_dir site
+    gen_dir="$(configgen_dir)"
+    if [ -n "${gen_dir}" ] && [ -d "${GENERATOR_SRC}" ]; then
+        link "${GENERATOR_SRC}" "${gen_dir}/sheepshaver"
+    fi
+
+    if has_batocera_launch; then
+        site="$(site_packages)"
+        if [ -n "${site}" ] && [ -d "${PLUGIN_SRC}" ]; then
+            link "${PLUGIN_SRC}" "${site}/batocera_launch_sheepshaver"
+            link "${DISTINFO_SRC}" "${site}/batocera_launch_sheepshaver-1.0.dist-info"
+        fi
+        launcher_cmd="batocera-launch"
+    else
+        launcher_cmd="emulatorlauncher"
+    fi
+
+    # Use the launcher this Batocera has (44 replaced emulatorlauncher)
+    if [ -f "${ES_SYSTEMS}" ]; then
+        sed -i -E "s#<command>(emulatorlauncher|batocera-launch) #<command>${launcher_cmd} #" "${ES_SYSTEMS}"
+    fi
+
+    set_conf powerpc.emulator sheepshaver
+    set_conf powerpc.core sheepshaver
+    set_conf powerpc.bezel none
+
+    log "SheepShaver links active."
+}
+
+stop() {
+    mkdir -p "$(dirname "${LOG}")"
+    if [ -d "${ROOTFS}" ]; then
+        while IFS= read -r src; do
+            unlink_ours "${src}" "${src#"${ROOTFS}"}"
+        done < <(find "${ROOTFS}" -type f)
+    fi
+
+    local gen_dir site
+    gen_dir="$(configgen_dir)"
+    [ -n "${gen_dir}" ] && unlink_ours "${GENERATOR_SRC}" "${gen_dir}/sheepshaver"
+
+    site="$(site_packages)"
+    if [ -n "${site}" ]; then
+        unlink_ours "${PLUGIN_SRC}" "${site}/batocera_launch_sheepshaver"
+        unlink_ours "${DISTINFO_SRC}" "${site}/batocera_launch_sheepshaver-1.0.dist-info"
+    fi
+    log "SheepShaver links removed."
+}
+
+status() {
+    local missing=0 target gen_dir site
+    if [ ! -d "${ADDON_DIR}" ]; then
+        echo "sheepshaver: not installed."
+        return 1
+    fi
+    while IFS= read -r src; do
+        target="${src#"${ROOTFS}"}"
+        [ -L "${target}" ] && [ "$(readlink "${target}")" = "${src}" ] || missing=$((missing + 1))
+    done < <(find "${ROOTFS}" -type f 2>/dev/null)
+    gen_dir="$(configgen_dir)"
+    if [ -n "${gen_dir}" ]; then
+        [ "$(readlink "${gen_dir}/sheepshaver")" = "${GENERATOR_SRC}" ] || missing=$((missing + 1))
+    fi
+    if has_batocera_launch; then
+        site="$(site_packages)"
+        [ "$(readlink "${site}/batocera_launch_sheepshaver")" = "${PLUGIN_SRC}" ] || missing=$((missing + 1))
+        [ "$(readlink "${site}/batocera_launch_sheepshaver-1.0.dist-info")" = "${DISTINFO_SRC}" ] || missing=$((missing + 1))
+    fi
+    if [ "${missing}" -eq 0 ]; then
+        echo "sheepshaver: all links active."
+    else
+        echo "sheepshaver: ${missing} link(s) missing. Run: batocera-services start sheepshaver"
+        return 1
+    fi
+}
+
+case "$1" in
+    start) start ;;
+    stop) stop ;;
+    restart) stop; start ;;
+    status) status ;;
+    *) echo "Usage: $0 {start|stop|restart|status}"; exit 1 ;;
+esac
