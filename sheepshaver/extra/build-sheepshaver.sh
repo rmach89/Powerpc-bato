@@ -5,7 +5,7 @@
 #
 # The included binary was built from kanjitalk755/macemu commit
 # cd4d15058182c4835ecc1fbfb14fccd749ef2ae3 (SheepShaver 2.5, GPL-2.0, see COPYING),
-# with BIN/CUE support and clean-shutdown.patch (SIGUSR1 = Power key, then Return).
+# with BIN/CUE support and batocera.patch (SIGUSR1 clean shutdown; exit when SHEEPSHAVER_EXIT_APP quits).
 set -e
 COMMIT="${1:-cd4d15058182c4835ecc1fbfb14fccd749ef2ae3}"
 OUT="$(cd "$(dirname "$0")" && pwd)/SheepShaver"
@@ -13,7 +13,7 @@ WORK="$(mktemp -d)"
 git clone https://github.com/kanjitalk755/macemu "${WORK}/macemu"
 cd "${WORK}/macemu"
 git checkout "${COMMIT}"
-git apply "$(dirname "${OUT}")/clean-shutdown.patch"
+git apply "$(dirname "${OUT}")/batocera.patch"
 cd SheepShaver
 make links
 cd src/Unix

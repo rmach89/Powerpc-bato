@@ -7,7 +7,8 @@
   macimage.py has-system <image>                exit 0 if the disk has an installed System Folder
   macimage.py volname <image>                   print the volume name
   macimage.py apps <image> [--games]            list programs: "Volume:Folder:App" per line, best first
-                                                (--games: leave out installers, updaters, read-mes)
+                                                (--games: leave out installers, updaters, read-mes;
+                                                 --installers: only installers)
   macimage.py blank <template> <out> [name]     write a blank formatted disk, named <name>
   macimage.py is-macbinary <file>               exit 0 if the file is MacBinary
   macimage.py autostart <system.dsk> <image|-> [Volume:Path:App]
@@ -39,6 +40,9 @@ HFS_EPOCH_OFFSET = 2082844800        # seconds from 1904-01-01 to 1970-01-01
 NOT_GAMES = re.compile(r"install|uninstall|updater|update|read ?me|register|registration|setup|"
                        r"remove|patch|installer|demo launcher|acrobat|quicktime|simpletext|"
                        r"stuffit|configur|tune|uninst|readme", re.I)
+
+
+INSTALLER = re.compile(r"(?<!un)install", re.I)
 
 
 class ImageError(Exception):
@@ -941,6 +945,8 @@ def main(argv):
             cat = first_catalog(args[0])
             for e in cat.applications():
                 if "--games" in args and NOT_GAMES.search(e.name):
+                    continue
+                if "--installers" in args and not INSTALLER.search(e.name):
                     continue
                 print(cat.path_of(e))
         elif cmd == "blank":

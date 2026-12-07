@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=SheepShaver
+Comment=The Mac OS desktop in a window
+Exec=/userdata/system/add-ons/sheepshaver/launcher --desktop
+Icon=/userdata/system/add-ons/sheepshaver/art/icon-sheepshaver.png
+Terminal=false
+Categories=Game;batocera.linux;

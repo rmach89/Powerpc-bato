@@ -8,15 +8,15 @@
 #
 # It copies or downloads the image into /userdata/bios/sheepshaver, converts a
 # .dmg to a plain image, copies the "Mac OS ROM" file out of it, and creates a
-# blank, ready-formatted 4 GB "Macintosh HD" (/userdata/saves/powerpc/System.dsk). Then
+# blank, ready-formatted 8 GB "Macintosh HD" (/userdata/saves/powermac/System.dsk). Then
 # F1 > Applications > SheepShaver Setup boots the CD so Mac OS can be
 # installed on it. Nothing is downloaded unless you give a link.
 
 ADDON_DIR="/userdata/system/add-ons/sheepshaver"
 BIOS_DIR="/userdata/bios/sheepshaver"
 MACIMAGE="${ADDON_DIR}/macimage.py"
-BLANK="${ADDON_DIR}/blank-system-4g.bin.xz"
-SAVES_DIR="/userdata/saves/powerpc"
+BLANK="${ADDON_DIR}/blank-system-8g.bin.xz"
+SAVES_DIR="/userdata/saves/powermac"
 SYSTEM_DISK="${SAVES_DIR}/System.dsk"
 
 quiet=false
@@ -96,6 +96,7 @@ fi
 [ -n "${rom}" ] || fail "No Mac OS ROM found. Put a Mac OS 9 install CD image (or the \"Mac OS ROM\" file from one) in ${BIOS_DIR}."
 
 # 4. A blank, formatted Mac hard disk to install Mac OS on (kept with the saves)
+[ -d /userdata/saves/powerpc ] && [ ! -e "${SAVES_DIR}" ] && mv /userdata/saves/powerpc "${SAVES_DIR}"
 mkdir -p "${SAVES_DIR}"
 if [ ! -f "${SYSTEM_DISK}" ]; then
     for name in System.dsk MacOS9.dsk "Mac OS 9.dsk"; do
@@ -108,10 +109,10 @@ if [ ! -f "${SYSTEM_DISK}" ]; then
 fi
 system_disk="${SYSTEM_DISK}"
 if [ ! -f "${system_disk}" ]; then
-    say "Creating a blank 4 GB Mac disk (Macintosh HD)..."
+    say "Creating a blank 8 GB Mac disk (Macintosh HD)..."
     macimage blank "${BLANK}" "${system_disk}" "Macintosh HD" || {
         say "Could not write a formatted disk; creating an empty one (Mac OS will ask to initialize it)."
-        truncate -s 4G "${system_disk}"
+        truncate -s 8G "${system_disk}"
     }
 fi
 
@@ -121,7 +122,7 @@ else
     if [ -z "$(find "${BIOS_DIR}" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.toast' -o -iname '*.cdr' \) | head -n1)" ]; then
         say "The Mac OS ROM is ready, but there is no install CD image to boot. Add one to ${BIOS_DIR}."
     else
-        say "Ready to install. Open F1 > Applications > SheepShaver Setup, then in Mac OS:"
+        say "Ready to install. Open F1 > Applications > Power Mac Setup, then in Mac OS:"
         say "  open the CD, run \"Mac OS Install\", choose \"Macintosh HD\" and click Start."
         say "When it finishes, choose Special > Shut Down."
     fi

@@ -1,0 +1,24 @@
+POWER MACINTOSH - your installed Mac games
+==========================================
+
+You don't need to put anything here yourself. Games appear here by
+themselves after you add them in the "Power Macintosh Install" system
+(/userdata/roms/powermacinstall - see the info.txt there).
+
+Picking a game boots Mac OS, opens the game, and goes back to ES when you
+quit the game.
+
+  Mac OS 9.sheep   boots to the Mac OS desktop (no game)
+  <Game>.sheep     one per game, made by the add-on
+
+A .sheep file is plain text. You can edit it:
+  disk /userdata/saves/powermac/games/Bugdom.dsk    extra hard disk
+  cdrom /userdata/roms/powermacinstall/Myst.iso     CD in the drive
+  autostart Macintosh HD:Myst:Myst                  program to open (Volume:Folder:Program)
+  mobygames 1234                                    MobyGames game id (for the scraper)
+
+Controller: left stick = mouse, A = click, D-pad = arrow keys, B = Return.
+Hotkey+Select = shut Mac OS down and go back to ES. Hotkey+Start = quit at once.
+
+Saves: everything a game changes is in /userdata/saves/powermac
+(System.dsk = Macintosh HD, games/ = game disks, shared/ = the Mac's "Unix" disk).

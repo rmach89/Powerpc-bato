@@ -1,72 +1,74 @@
 #!/bin/bash
-# SheepShaver launcher for Batocera (BUA add-on).
+# SheepShaver launcher for Batocera (Power Macintosh add-on).
 #
-# Called by the sheepshaver generator (Batocera 40-43) or the batocera-launch
-# emulator (Batocera 44+) with the game picked in ES, or with --setup from
-# F1 > Applications > SheepShaver Setup.
+#   launcher <file>      a game in /userdata/roms/powermac (.sheep), or something
+#                        to install from /userdata/roms/powermacinstall
+#   launcher --setup     install Mac OS (F1 > Applications > Power Mac Setup)
+#   launcher --desktop   the Mac OS desktop in a window (F1 > SheepShaver)
 #
-# What a file in /userdata/roms/powerpc does when picked:
-#   Game.sheep                  plays: mounts its disks/CD and opens its program
-#   CD image (.iso .toast .cdr .cue .bin .img .dmg)
-#   archive (.sit .hqx .sea, MacBinary .bin)
-#                               install session: boots Mac OS with the CD (or
-#                               the archive on the Unix disk) and a new, empty
-#                               disk named after the game. Install the game on
-#                               it and shut down; the add-on then finds the
-#                               game and makes Game.sheep, which launches it.
-#   disk image (.dsk .hfv .hda, or an .img with a game on it)
-#                               a ready-made game disk: moved to the saves
-#                               folder, Game.sheep is made and the game opens.
-#
-# Everything that changes lives in /userdata/saves/powerpc:
-#   System.dsk  Mac OS (Macintosh HD)      games/  one disk per installed game
-#   shared/     the Mac's "Unix" disk      sheepshaver_prefs, NVRAM
-# Installer CDs and archives move to /userdata/roms/powerpc/.media once installed.
+# Installing (Power Macintosh Install system), with as little to do as possible:
+#   - a ready-made game disk, or a CD whose game runs from the CD: nothing to
+#     boot. The game is added to Power Macintosh and you are back in ES at once.
+#   - a CD with an installer: Mac OS boots and opens the installer by itself.
+#     Click through it (it installs on Macintosh HD); when the installer quits,
+#     Mac OS shuts down, you are back in ES, and the game is in Power Macintosh.
+#   - an archive (.sit .hqx .sea .cpt, MacBinary .bin): Mac OS boots with it on
+#     the "Unix" disk. Unpack it, put the game on Macintosh HD, shut down.
+# Playing (Power Macintosh): Mac OS boots, opens the game, and shuts down back
+# to ES when you quit the game.
 
 ADDON_DIR="/userdata/system/add-ons/sheepshaver"
 BIN="${ADDON_DIR}/SheepShaver"
 MACIMAGE="${ADDON_DIR}/macimage.py"
-BLANK_GAME="${ADDON_DIR}/blank-game-1g.bin.xz"
 BIOS_DIR="/userdata/bios/sheepshaver"
-ROMS_DIR="/userdata/roms/powerpc"
-MEDIA_DIR="${ROMS_DIR}/.media"
-SAVES_DIR="/userdata/saves/powerpc"
+ROMS_DIR="/userdata/roms/powermac"
+INSTALL_DIR="/userdata/roms/powermacinstall"
+SAVES_DIR="/userdata/saves/powermac"
 GAMES_DIR="${SAVES_DIR}/games"
 SHARED_DIR="${SAVES_DIR}/shared"
 SYSTEM_DISK="${SAVES_DIR}/System.dsk"
 PREFS="${SAVES_DIR}/sheepshaver_prefs"
 CONF="/userdata/system/batocera.conf"
 LOG="/userdata/system/logs/sheepshaver.log"
-SYSTEM="powerpc"
 
-mkdir -p "${SAVES_DIR}" "${GAMES_DIR}" "${SHARED_DIR}" "${BIOS_DIR}" "$(dirname "${LOG}")"
+mkdir -p "$(dirname "${LOG}")"
 exec > >(tee "${LOG}") 2>&1
 
-setup=false
+# Older versions kept everything under "powerpc"
+if [ -d /userdata/saves/powerpc ] && [ ! -e "${SAVES_DIR}" ]; then
+    mv /userdata/saves/powerpc "${SAVES_DIR}"
+fi
+mkdir -p "${SAVES_DIR}" "${GAMES_DIR}" "${SHARED_DIR}" "${BIOS_DIR}" "${ROMS_DIR}" "${INSTALL_DIR}"
+
+mode="play"
 rom=""
 case "${1-}" in
-    --setup) setup=true ;;
-    "") echo "Usage: launcher <game> | --setup"; exit 2 ;;
-    *) rom="$1" ;;
+    --setup) mode="setup" ;;
+    --desktop) mode="desktop" ;;
+    "") echo "Usage: launcher <game> | --setup | --desktop"; exit 2 ;;
+    *) rom="$1"
+       case "${rom}" in "${INSTALL_DIR}"/*) mode="install" ;; esac ;;
 esac
+SYSTEM="powermac"
+[ "${mode}" = "install" ] && SYSTEM="powermacinstall"
 
 macimage() { python3 "${MACIMAGE}" "$@"; }
 
 notify() {
     echo "$1"
-    command -v batocera-notify >/dev/null 2>&1 && batocera-notify "SheepShaver: $1" >/dev/null 2>&1
+    curl -s -m 2 -X POST -d "$1" http://127.0.0.1:1234/notify >/dev/null 2>&1
 }
 
 fail() {
     echo "ERROR: $1"
-    notify "$1"
+    notify "Power Mac: $1"
     exit 1
 }
 
-reload_es() { curl -s http://127.0.0.1:1234/reloadgames >/dev/null 2>&1 & }
+# ES is still waiting on this launch, so refresh its lists a little later
+reload_es() { (sleep 6; curl -s -m 10 http://127.0.0.1:1234/reloadgames >/dev/null 2>&1) & }
 
 # Setting lookup: generator env (SHEEPSHAVER_<KEY>) > per-game > system > default.
-# ES writes per-game settings as powerpc["Game.sheep"].key=value.
 conf_get() {
     local key="$1" default="$2" env_name value game
     env_name="SHEEPSHAVER_${key#sheepshaver_}"
@@ -85,17 +87,6 @@ conf_get() {
 
 bool() { [ "$1" = "1" ] || [ "$1" = "true" ] && echo true || echo false; }
 
-# Mac OS disk: moved here from the bios folder by older versions of the add-on
-if [ ! -f "${SYSTEM_DISK}" ]; then
-    for name in System.dsk MacOS9.dsk "Mac OS 9.dsk"; do
-        if [ -f "${BIOS_DIR}/${name}" ]; then
-            echo "Moving ${BIOS_DIR}/${name} to ${SYSTEM_DISK}"
-            mv "${BIOS_DIR}/${name}" "${SYSTEM_DISK}"
-            break
-        fi
-    done
-fi
-
 find_rom() {
     local name
     for name in "Mac OS ROM" "Mac_OS_ROM" "MacOSROM" "macos.rom" "newworld86.rom" "mac_os.rom" "rom"; do
@@ -104,55 +95,53 @@ find_rom() {
     find "${BIOS_DIR}" -maxdepth 1 -type f -iname '*.rom' | sort | head -n1
 }
 
+safe_name() { printf '%s' "$1" | sed 's/[:\/]/ /g; s/[[:space:]]*([^)]*)//g; s/[[:space:]]*\[[^]]*\]//g; s/^[[:space:]]*//; s/[[:space:]]*$//' | cut -c1-40; }
+
 [ -x "${BIN}" ] || fail "SheepShaver is not installed (${BIN} missing)."
 
 disks=()          # extra hard disks
 cdroms=()         # CD images
 extra_prefs=()    # other prefs lines from a .sheep file
-autostart=""      # "Volume:Folder:Program" to open at startup
+autostart=""      # "Volume:Folder:Program" Mac OS opens at startup
+autostart_image=""
+exit_app=""       # program whose quitting shuts Mac OS down
 cd_boot=false
-session=""        # "install" when installing a game
+session=""        # "install" or "archive" while installing
 game_name=""
-game_disk=""
-media=()          # the files that make up the game in the ROMs folder
-archive_copy=""
+src=""
 
-safe_name() { printf '%s' "$1" | sed 's/[:\/]/ /g; s/^[[:space:]]*//; s/[[:space:]]*$//' | cut -c1-27; }
-
-# Move a file in the ROMs folder into .media (hidden from ES); prints the new path
-to_media() {
-    local file="$1" dest
-    case "${file}" in "${MEDIA_DIR}"/*) echo "${file}"; return ;; esac
-    mkdir -p "${MEDIA_DIR}"
-    dest="${MEDIA_DIR}/$(basename "${file}")"
-    mv -f "${file}" "${dest}" && echo "${dest}" || echo "${file}"
-}
-
-write_sheep() {
+write_sheep() {        # write_sheep <name>: the game's entry in Power Macintosh
     local sheep="${ROMS_DIR}/$1.sheep" line
     {
-        echo "# $1: made by the SheepShaver add-on. Picking this in ES boots Mac OS"
-        echo "# and opens the program on the autostart line (edit it if it picked the"
-        echo "# wrong one). Paths are relative to this folder."
+        echo "# $1: made by the Power Mac add-on. Picking it in ES boots Mac OS and"
+        echo "# opens the program on the autostart line (Volume:Folder:Program)."
         for line in "${disks[@]}"; do echo "disk ${line}"; done
-        for line in "${cdroms[@]}"; do echo "cdrom ${line#"${ROMS_DIR}/"}"; done
+        for line in "${cdroms[@]}"; do echo "cdrom ${line}"; done
         [ -n "${autostart}" ] && echo "autostart ${autostart}"
     } > "${sheep}"
     echo "Made ${sheep}"
+    if grep -q '^api_key=..*' /userdata/system/configs/sheepshaver/mobygames.conf 2>/dev/null; then
+        (python3 "${ADDON_DIR}/mobygames.py" scrape "$(basename "${sheep}")" >> /userdata/system/logs/sheepshaver-scrape.log 2>&1) &
+    fi
 }
 
-if [ "${setup}" = "true" ]; then
-    # Setup: get the ROM out of the user's install CD image, convert a .dmg,
-    # create a formatted blank Macintosh HD, then boot the CD to install Mac OS
-    # (or boot the disk once Mac OS is on it).
+finish_added() {       # the game is in Power Macintosh: say so and return to ES
+    notify "${game_name} is ready in Power Macintosh."
+    reload_es
+    exit 0
+}
+
+case "${mode}" in
+setup)
     setup_out="$("${ADDON_DIR}/setup" --quiet 2>&1)" || fail "$(echo "${setup_out}" | tail -n1 | sed 's/^ERROR: //')"
     [ -n "${setup_out}" ] && echo "${setup_out}"
     while IFS= read -r cd; do cdroms+=("${cd}"); done < <(find "${BIOS_DIR}" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.toast' -o -iname '*.cdr' \) | sort)
     if [ "${#cdroms[@]}" -gt 0 ] && ! macimage has-system "${SYSTEM_DISK}"; then
         cd_boot=true
     fi
-elif [[ "${rom,,}" == *.sheep ]]; then
-    # A game (or Mac OS 9.sheep): its disks, CDs and program
+    ;;
+desktop) ;;
+play)
     rom_dir="$(dirname "${rom}")"
     while IFS= read -r line || [ -n "${line}" ]; do
         line="${line%$'\r'}"
@@ -170,116 +159,140 @@ elif [[ "${rom,,}" == *.sheep ]]; then
                 esac
                 ;;
             autostart) autostart="${value}" ;;
+            mobygames) ;;                       # used by the scraper
             *) extra_prefs+=("${key} ${value}") ;;
         esac
     done < "${rom}"
-else
-    # An installer CD, an archive or a game disk: work out which
+    if [ -n "${autostart}" ] && [ "$(conf_get sheepshaver_exit_on_quit 1)" = "1" ]; then
+        exit_app="${autostart##*:}"
+    fi
+    ;;
+install)
     game_name="$(safe_name "$(basename "${rom%.*}")")"
+    [ -n "${game_name}" ] || game_name="Game"
     src="${rom}"
-    media=("${rom}")
     lower="${rom,,}"
-
-    if [[ "${lower}" == *.dmg ]] && [ "$(macimage kind "${src}")" = "udif" ]; then
-        converted="${MEDIA_DIR}/$(basename "${rom%.*}").toast"
-        mkdir -p "${MEDIA_DIR}"
-        if [ ! -f "${converted}" ]; then
+    if [[ "${lower}" == *.dmg ]] && [ "$(macimage kind "${rom}")" = "udif" ]; then
+        mkdir -p "${INSTALL_DIR}/.converted"
+        src="${INSTALL_DIR}/.converted/$(basename "${rom%.*}").toast"
+        if [ ! -f "${src}" ]; then
             notify "Converting $(basename "${rom}")..."
-            macimage convert "${src}" "${converted}" || fail "Could not convert $(basename "${rom}")."
+            macimage convert "${rom}" "${src}" || fail "Could not convert $(basename "${rom}")."
         fi
-        src="${converted}"
     fi
 
-    if [[ "${lower}" =~ \.(sit|hqx|sea|cpt)$ ]] || { [[ "${lower}" == *.bin ]] && macimage is-macbinary "${src}"; }; then
+    if [[ "${lower}" =~ \.(sit|hqx|sea|cpt)$ ]] || { [[ "${lower}" == *.bin ]] && macimage is-macbinary "${rom}"; }; then
         kind="archive"
     elif [[ "${lower}" =~ \.(cue|bin)$ ]]; then
-        kind="cd"
+        kind="plaincd"
     else
         case "$(macimage kind "${src}")" in
             hfs|hfsplus)
-                if [[ "${lower}" =~ \.(dsk|hfv|hda|img)$ ]] && [ -n "$(macimage apps "${src}" --games | head -n1)" ]; then
-                    kind="gamedisk"
-                elif [[ "${lower}" =~ \.(dsk|hfv|hda)$ ]]; then
-                    kind="datadisk"
+                game_app="$(macimage apps "${src}" --games | head -n1)"
+                installer_app="$(macimage apps "${src}" --installers | head -n1)"
+                if [[ "${lower}" =~ \.(dsk|hfv|hda)$ ]] || { [[ "${lower}" == *.img ]] && [ -n "${game_app}" ] && [ -z "${installer_app}" ]; }; then
+                    kind="disk"
+                elif [ -n "${installer_app}" ]; then
+                    kind="installer"
+                elif [ -n "${game_app}" ]; then
+                    kind="runscd"
                 else
-                    kind="cd"
+                    kind="plaincd"
                 fi
                 ;;
-            *) kind="cd" ;;   # e.g. an ISO 9660-only disc: let Mac OS read it
+            *) kind="plaincd" ;;
         esac
     fi
     echo "${rom}: ${kind}"
 
     case "${kind}" in
-        gamedisk)
-            # Ready-made game disk: keep it with the saves, make the ES entry
+        disk)
+            # A ready-made game disk: copy it to the saves (games write to it)
             game_disk="${GAMES_DIR}/${game_name}.dsk"
             [ -e "${game_disk}" ] && game_disk="${GAMES_DIR}/${game_name} $(date +%s).dsk"
-            mv "${rom}" "${game_disk}" || fail "Could not move ${rom} to ${GAMES_DIR}."
+            cp --sparse=always "${src}" "${game_disk}" || fail "Could not copy ${rom} to ${GAMES_DIR}."
             disks=("${game_disk}")
             autostart="$(macimage apps "${game_disk}" --games | head -n1)"
             write_sheep "${game_name}"
-            reload_es
+            finish_added
             ;;
-        datadisk)
-            disks=("${src}")
+        runscd)
+            # The game runs from its CD: nothing to install
+            cdroms=("${src}")
+            autostart="${game_app}"
+            write_sheep "${game_name}"
+            finish_added
             ;;
-        cd|archive)
+        installer)
             session="install"
-            game_disk="${GAMES_DIR}/${game_name}.dsk"
-            if [ ! -f "${game_disk}" ]; then
-                macimage blank "${BLANK_GAME}" "${game_disk}" "${game_name}" || fail "Could not create the game disk."
-            fi
-            disks=("${game_disk}")
-            if [ "${kind}" = "cd" ]; then
-                cdroms=("${src}")
-                [ "$(conf_get sheepshaver_cdboot 0)" = "1" ] && cd_boot=true
-            else
-                archive_copy="${SHARED_DIR}/$(basename "${rom}")"
-                cp -f "${rom}" "${archive_copy}"
-            fi
-            notify "Install ${game_name} on the \"${game_name}\" disk, then choose Special > Shut Down."
+            cdroms=("${src}")
+            autostart="${installer_app}"
+            autostart_image="${src}"
+            [ "$(conf_get sheepshaver_exit_on_quit 1)" = "1" ] && exit_app="${installer_app##*:}"
+            notify "Installing ${game_name}: click through the installer. It installs on Macintosh HD."
+            ;;
+        plaincd)
+            session="install"
+            cdroms=("${src}")
+            [ "$(conf_get sheepshaver_cdboot 0)" = "1" ] && cd_boot=true
+            notify "Install ${game_name} on Macintosh HD, then choose Special > Shut Down."
+            ;;
+        archive)
+            session="archive"
+            cp -f "${rom}" "${SHARED_DIR}/$(basename "${rom}")"
+            notify "${game_name} is on the Unix disk: unpack it onto Macintosh HD, then Special > Shut Down."
             ;;
     esac
-fi
+    ;;
+esac
 
 mac_rom="$(find_rom)"
-[ -n "${mac_rom}" ] || fail "No Mac OS ROM in ${BIOS_DIR}. Put your Mac OS 9 CD image there and run F1 > Applications > SheepShaver Setup."
-[ -f "${SYSTEM_DISK}" ] || fail "Mac OS is not set up yet. Put your Mac OS 9 CD image in ${BIOS_DIR} and run F1 > Applications > SheepShaver Setup."
+[ -n "${mac_rom}" ] || fail "No Mac OS ROM in ${BIOS_DIR}. Put your Mac OS 9 CD image there and run F1 > Applications > Power Mac Setup."
+[ -f "${SYSTEM_DISK}" ] || fail "Mac OS is not set up yet. Put your Mac OS 9 CD image in ${BIOS_DIR} and run F1 > Applications > Power Mac Setup."
 
-# What Mac OS opens at startup: the game's program, or nothing (the desktop)
+# The programs on Macintosh HD before installing, to spot the new game after
+before=""
+if [ -n "${session}" ]; then
+    before="$(macimage apps "${SYSTEM_DISK}" --games 2>/dev/null)"
+fi
+
+# What Mac OS opens at startup: the game or installer, or nothing (desktop)
 if [ "${cd_boot}" != "true" ] && macimage has-system "${SYSTEM_DISK}"; then
-    target_image=""
-    if [ -n "${autostart}" ]; then
+    if [ -n "${autostart}" ] && [ -z "${autostart_image}" ]; then
         volume="${autostart%%:*}"
-        for image in "${disks[@]}" "${cdroms[@]}"; do
+        for image in "${SYSTEM_DISK}" "${disks[@]}" "${cdroms[@]}"; do
             if [ "$(macimage volname "${image}" 2>/dev/null)" = "${volume}" ]; then
-                target_image="${image}"
+                autostart_image="${image}"
                 break
             fi
         done
-        [ -n "${target_image}" ] || echo "WARNING: no mounted disk is called \"${volume}\"; booting to the desktop."
+        [ -n "${autostart_image}" ] || echo "WARNING: no disk is called \"${volume}\"; booting to the desktop."
     fi
-    if [ -n "${target_image}" ]; then
-        macimage autostart "${SYSTEM_DISK}" "${target_image}" "${autostart}" || echo "WARNING: could not set the program to open; booting to the desktop."
+    if [ -n "${autostart_image}" ]; then
+        macimage autostart "${SYSTEM_DISK}" "${autostart_image}" "${autostart}" || { echo "WARNING: could not set the program to open."; exit_app=""; }
     else
         macimage autostart "${SYSTEM_DISK}" - || echo "WARNING: could not reset the startup item."
+        exit_app=""
     fi
 fi
 
-# Screen: fullscreen at the Mac resolution (scaled, aspect kept); setup runs
-# in a window on the desktop.
+# Screen: fullscreen at the Mac resolution (scaled, aspect kept); the setup
+# and desktop apps run in a window.
 resolution="$(conf_get sheepshaver_resolution 1024x768)"
 if [ "${resolution}" = "native" ]; then
     resolution="${SHEEPSHAVER_SCREEN:-$(batocera-resolution currentResolution 2>/dev/null)}"
     [[ "${resolution}" =~ ^[0-9]+x[0-9]+$ ]] || resolution="1024x768"
 fi
-if [ "${setup}" = "true" ]; then screen="win/1024/768"; else screen="dga/${resolution%x*}/${resolution#*x}"; fi
+case "${mode}" in
+    setup|desktop) screen="win/1024/768" ;;
+    *) screen="dga/${resolution%x*}/${resolution#*x}" ;;
+esac
 
 ram_mb="$(conf_get sheepshaver_ram 256)"
 [[ "${ram_mb}" =~ ^[0-9]+$ ]] || ram_mb=256
+sound_buffer="$(conf_get sheepshaver_sound_buffer 0)"
+[[ "${sound_buffer}" =~ ^[0-2]$ ]] || sound_buffer=0
 
-# This launch's prefs. SheepShaver keeps its NVRAM next to the prefs file.
 {
     echo "rom ${mac_rom}"
     echo "disk ${SYSTEM_DISK}"
@@ -290,6 +303,7 @@ ram_mb="$(conf_get sheepshaver_ram 256)"
     echo "ramsize $((ram_mb * 1024 * 1024))"
     echo "jit $(bool "$(conf_get sheepshaver_jit 1)")"
     echo "nosound $([ "$(conf_get sheepshaver_sound 1)" = "1" ] && echo false || echo true)"
+    echo "sound_buffer ${sound_buffer}"
     echo "idlewait $(bool "$(conf_get sheepshaver_idlewait 1)")"
     echo "scale_integer $(bool "$(conf_get sheepshaver_integer_scale 0)")"
     echo "scale_nearest $(bool "$(conf_get sheepshaver_integer_scale 0)")"
@@ -306,16 +320,26 @@ ram_mb="$(conf_get sheepshaver_ram 256)"
 
 echo "SheepShaver prefs:"
 cat "${PREFS}"
+echo "exit when \"${exit_app}\" quits"
 echo "----"
 
-# Display: ES sets it; F1 apps inherit it. Fall back to the first X display.
+# Display: ES sets it; F1 apps inherit it.
 if [ -z "${DISPLAY}" ] && [ -z "${WAYLAND_DISPLAY}" ] && [ -d /tmp/.X11-unix ]; then
     export DISPLAY=":$(ls /tmp/.X11-unix | head -n1 | tr -dc 0-9)"
 fi
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 mkdir -p "${XDG_RUNTIME_DIR}" 2>/dev/null
 
-# The Mac needs a visible mouse pointer
+# Audio: PulseAudio (PipeWire's Pulse layer on Batocera 44) is the steadiest
+# for SDL here; SDL takes the first of the list that works.
+audio_driver="$(conf_get sheepshaver_audio_driver auto)"
+if [ "${audio_driver}" = "auto" ]; then
+    export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-pulseaudio,pipewire,alsa}"
+else
+    export SDL_AUDIODRIVER="${audio_driver}"
+fi
+
+export SHEEPSHAVER_EXIT_APP="${exit_app}"
 command -v unclutter-remote >/dev/null 2>&1 && unclutter-remote -s
 
 cd "${ADDON_DIR}" || exit 1
@@ -324,36 +348,27 @@ status=$?
 
 command -v unclutter-remote >/dev/null 2>&1 && unclutter-remote -h
 
-# After an install session: if the game is now on its disk (or runs from the
-# CD), make its ES entry and tidy the installer away.
-if [ "${session}" = "install" ]; then
-    autostart="$(macimage apps "${game_disk}" --games 2>/dev/null | head -n1)"
-    if [ -z "${autostart}" ] && [ "${#cdroms[@]}" -gt 0 ]; then
-        autostart="$(macimage apps "${cdroms[0]}" --games 2>/dev/null | head -n1)"
-    fi
-    if [ -n "${autostart}" ]; then
-        if [ "${#cdroms[@]}" -gt 0 ]; then
-            moved=()
-            for f in "${media[@]}"; do moved+=("$(to_media "${f}")"); done
-            case "${cdroms[0]}" in
-                "${MEDIA_DIR}"/*) ;;                                 # converted .dmg
-                *) cdroms=("${MEDIA_DIR}/$(basename "${cdroms[0]}")") ;;
-            esac
-            # a .cue's .bin goes with it
-            if [[ "${rom,,}" == *.cue ]]; then
-                while IFS= read -r track; do
-                    [ -f "${ROMS_DIR}/${track}" ] && to_media "${ROMS_DIR}/${track}" >/dev/null
-                done < <(sed -n 's/^[[:space:]]*FILE[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]].*/\1/p' "${MEDIA_DIR}/$(basename "${rom}")")
-            fi
-        else
-            to_media "${rom}" >/dev/null
-        fi
-        [ -n "${archive_copy}" ] && rm -f "${archive_copy}"
+# After installing: the new program on Macintosh HD is the game
+if [ -n "${session}" ]; then
+    rm -f "${SHARED_DIR}/$(basename "${rom}")" 2>/dev/null
+    after="$(macimage apps "${SYSTEM_DISK}" --games 2>/dev/null)"
+    new_apps="$(grep -Fxv -f <(printf '%s\n' "${before}") <<< "${after}")"
+    if [ -n "${new_apps}" ]; then
+        # several new programs: prefer one named like the game, then the biggest
+        want="$(printf '%s' "${game_name}" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9' | cut -c1-6)"
+        autostart=""
+        while IFS= read -r a; do
+            n="$(printf '%s' "${a##*:}" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9')"
+            if [ -n "${want}" ] && [[ "${n}" == *"${want}"* ]]; then autostart="${a}"; break; fi
+        done <<< "${new_apps}"
+        [ -n "${autostart}" ] || autostart="$(head -n1 <<< "${new_apps}")"
+        disks=()
+        [ "${session}" = "install" ] || cdroms=()
         write_sheep "${game_name}"
-        notify "${game_name} is installed. Pick it in ES to play."
+        notify "${game_name} is installed and ready in Power Macintosh."
         reload_es
     else
-        echo "No game program found on the ${game_name} disk yet; the installer stays in ES."
+        echo "No new game found on Macintosh HD; ${game_name} stays in Power Macintosh Install."
     fi
 fi
 

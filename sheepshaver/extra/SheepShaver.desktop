@@ -1,9 +1,0 @@
-[Desktop Entry]
-Version=1.0
-Type=Application
-Name=SheepShaver Setup
-Comment=Install Mac OS 9 and manage the Power Macintosh system disk
-Exec=/userdata/system/add-ons/sheepshaver/launcher --setup
-Icon=/userdata/system/add-ons/sheepshaver/sheepshaver-logo.png
-Terminal=false
-Categories=Game;batocera.linux;

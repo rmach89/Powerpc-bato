@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Power Mac Setup
+Comment=Install Mac OS 9 from your own CD image
+Exec=/userdata/system/add-ons/sheepshaver/launcher --setup
+Icon=/userdata/system/add-ons/sheepshaver/art/icon-powermac.png
+Terminal=false
+Categories=Game;batocera.linux;

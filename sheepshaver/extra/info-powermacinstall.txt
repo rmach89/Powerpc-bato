@@ -1,0 +1,32 @@
+POWER MACINTOSH INSTALL - drop games here
+==========================================
+
+1. Once only: set up Mac OS. Put your own Mac OS 9 install CD image (9.0.4 or
+   earlier) in /userdata/bios/sheepshaver and run
+   F1 > Applications > Power Mac Setup.
+
+2. Copy a game into this folder, refresh the game list, and pick it in
+   "Power Macintosh Install":
+
+   File types:
+     .iso .toast .cdr .img      CD images (also hybrid Mac/PC CDs)
+     .dmg                       Mac disk images (converted automatically)
+     .cue + .bin                CD rips (pick the .cue)
+     .dsk .hfv .hda             ready-made game disks
+     .sit .hqx .sea .cpt        StuffIt / BinHex archives
+     .bin                       MacBinary files
+
+   What happens:
+     - Ready-made game disk, or a CD whose game runs from the CD:
+       nothing to do. It is added to Power Macintosh straight away.
+     - CD with an installer: Mac OS starts and opens the installer for you.
+       Click through it (it installs on Macintosh HD). When the installer
+       quits, Mac OS shuts down and you are back in ES.
+     - Archive: Mac OS starts with it on the "Unix" disk. Double-click it to
+       unpack, drag the game to Macintosh HD, then Special > Shut Down.
+
+3. The game is now in the "Power Macintosh" system. Pick it to play.
+
+Keep the CD images here: games that check for their CD use them.
+Name files like the game (e.g. "Nanosaur.iso") so scrapers find the art.
+Hotkey+Select = shut Mac OS down cleanly. Hotkey+Start = quit at once.

@@ -1,10 +1,11 @@
 #!/bin/bash
-# Batocera service for the SheepShaver add-on (BUA).
+# Batocera service for the Power Mac (SheepShaver) add-on.
 #
 # /usr is rebuilt at every boot, so instead of batocera-save-overlay this
 # service links the add-on's files into the live system on start and removes
 # the links on stop:
-#   - every file in rootfs/ to the same path under /  (pad mapping, F1 entry)
+#   - every file in rootfs/ to the same path under /  (pad mappings, F1 entries)
+#   - the system logos into installed themes
 #   - generator/sheepshaver into configgen's generators (Batocera 40-43)
 #   - the batocera-launch emulator and its entry point into site-packages (44+)
 # It also points the ES system at the right launcher for this Batocera and
@@ -16,7 +17,8 @@ ROOTFS="${ADDON_DIR}/rootfs"
 GENERATOR_SRC="${ADDON_DIR}/generator/sheepshaver"
 PLUGIN_SRC="${ADDON_DIR}/launch/batocera_launch_sheepshaver"
 DISTINFO_SRC="${ADDON_DIR}/launch/batocera_launch_sheepshaver-1.0.dist-info"
-ES_SYSTEMS="/userdata/system/configs/emulationstation/es_systems_powerpc.cfg"
+ES_SYSTEMS="/userdata/system/configs/emulationstation/es_systems_powermac.cfg"
+ART="${ADDON_DIR}/art"
 CONF="/userdata/system/batocera.conf"
 LOG="/userdata/system/logs/${ADDON_NAME}-service.log"
 
@@ -45,6 +47,13 @@ unlink_ours() {
         rm -f "${target}" && log "Removed ${target}"
         [ -e "${target}.bak" ] && mv "${target}.bak" "${target}" && log "Restored ${target}"
     fi
+}
+
+theme_logo_dirs() {
+    local d
+    for d in /usr/share/emulationstation/themes/*/art/logos /userdata/themes/*/art/logos; do
+        [ -d "${d}" ] && echo "${d}"
+    done
 }
 
 configgen_dir() {
@@ -98,9 +107,19 @@ start() {
         sed -i -E "s#<command>(emulatorlauncher|batocera-launch) #<command>${launcher_cmd} #" "${ES_SYSTEMS}"
     fi
 
-    set_conf powerpc.emulator sheepshaver
-    set_conf powerpc.core sheepshaver
-    set_conf powerpc.bezel none
+    for sys in powermac powermacinstall; do
+        set_conf "${sys}.emulator" sheepshaver
+        set_conf "${sys}.core" sheepshaver
+        set_conf "${sys}.bezel" none
+    done
+
+    # System logos for themes that read art/logos/<system>.png (Carbon and others)
+    for logos in $(theme_logo_dirs); do
+        for sys in powermac powermacinstall; do
+            link "${ART}/logo-${sys}.png" "${logos}/${sys}.png"
+            link "${ART}/logo-${sys}.png" "${logos}/${sys}-w.png"
+        done
+    done
 
     log "SheepShaver links active."
 }
@@ -113,7 +132,13 @@ stop() {
         done < <(find "${ROOTFS}" -type f)
     fi
 
-    local gen_dir site
+    local gen_dir site logos sys
+    for logos in $(theme_logo_dirs); do
+        for sys in powermac powermacinstall; do
+            unlink_ours "${ART}/logo-${sys}.png" "${logos}/${sys}.png"
+            unlink_ours "${ART}/logo-${sys}.png" "${logos}/${sys}-w.png"
+        done
+    done
     gen_dir="$(configgen_dir)"
     [ -n "${gen_dir}" ] && unlink_ours "${GENERATOR_SRC}" "${gen_dir}/sheepshaver"
 

@@ -1,0 +1,129 @@
+{
+    "actions_player1": [
+        {
+            "trigger": [
+                "hotkey",
+                "select"
+            ],
+            "type": "exec",
+            "target": "pkill -USR1 -f /userdata/system/add-ons/sheepshaver/SheepShaver",
+            "description": "Shut down Mac OS cleanly and exit"
+        },
+        {
+            "trigger": "joystick1",
+            "type": "mouse",
+            "description": "Move the mouse"
+        },
+        {
+            "trigger": "a",
+            "type": "key",
+            "target": "BTN_LEFT",
+            "description": "Mouse click"
+        },
+        {
+            "trigger": "b",
+            "type": "key",
+            "target": "KEY_ENTER",
+            "description": "Return"
+        },
+        {
+            "trigger": "x",
+            "type": "key",
+            "target": "KEY_SPACE",
+            "description": "Space"
+        },
+        {
+            "trigger": "y",
+            "type": "key",
+            "target": [
+                "KEY_LEFTMETA",
+                "KEY_DOT"
+            ],
+            "description": "Cmd+. (cancel)"
+        },
+        {
+            "trigger": "start",
+            "type": "key",
+            "target": "KEY_ESC",
+            "description": "Esc"
+        },
+        {
+            "trigger": "select",
+            "type": "key",
+            "target": "KEY_TAB",
+            "description": "Tab"
+        },
+        {
+            "trigger": "pageup",
+            "type": "key",
+            "target": "KEY_LEFTMETA",
+            "description": "Command"
+        },
+        {
+            "trigger": "pagedown",
+            "type": "key",
+            "target": "KEY_LEFTALT",
+            "description": "Option"
+        },
+        {
+            "trigger": "l2",
+            "type": "key",
+            "target": "KEY_LEFTCTRL",
+            "description": "Control"
+        },
+        {
+            "trigger": "r2",
+            "type": "key",
+            "target": "KEY_LEFTSHIFT",
+            "description": "Shift"
+        },
+        {
+            "trigger": "up",
+            "type": "key",
+            "target": "KEY_UP",
+            "description": "Up"
+        },
+        {
+            "trigger": "down",
+            "type": "key",
+            "target": "KEY_DOWN",
+            "description": "Down"
+        },
+        {
+            "trigger": "left",
+            "type": "key",
+            "target": "KEY_LEFT",
+            "description": "Left"
+        },
+        {
+            "trigger": "right",
+            "type": "key",
+            "target": "KEY_RIGHT",
+            "description": "Right"
+        },
+        {
+            "trigger": "joystick2up",
+            "type": "key",
+            "target": "KEY_UP",
+            "description": "Up"
+        },
+        {
+            "trigger": "joystick2down",
+            "type": "key",
+            "target": "KEY_DOWN",
+            "description": "Down"
+        },
+        {
+            "trigger": "joystick2left",
+            "type": "key",
+            "target": "KEY_LEFT",
+            "description": "Left"
+        },
+        {
+            "trigger": "joystick2right",
+            "type": "key",
+            "target": "KEY_RIGHT",
+            "description": "Right"
+        }
+    ]
+}
