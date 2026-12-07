@@ -3,7 +3,7 @@
 # EmulationStation systems, Power Macintosh (games) and Power Macintosh Install
 # (drop games in to add them). Batocera 40+ on x86_64.
 #
-#   curl -L https://github.com/rmach89/Powerpc-bato/raw/main/install.sh | bash
+#   curl -L "https://github.com/rmach89/Powerpc-bato/raw/main/install.sh?v=$(date +%s)" | bash
 #
 # Options (environment):
 #   SHEEPSHAVER_OS=<path or link>   your own Mac OS 9 install CD image
@@ -26,6 +26,7 @@ SAVES_DIR="/userdata/saves/powermac"
 MOBY_CONF="/userdata/system/configs/sheepshaver/mobygames.conf"
 SRC="${SHEEPSHAVER_SRC:-}"
 WORK_DIR="/userdata/system/.sheepshaver-install-tmp"
+CACHE_BUST="$(date +%s)"
 
 fail() {
     echo "ERROR: $1"
@@ -40,7 +41,8 @@ fetch() {
     if [ -n "${SRC}" ]; then
         cp -f "${SRC}/$1" "$2" || fail "Missing $1 in ${SRC}."
     else
-        wget -q -O "$2" "${REPO_URL}/$1" || fail "Failed to download $1."
+        # the ?v= stops GitHub's cache from serving an older copy right after an update
+        wget -q -O "$2" "${REPO_URL}/$1?v=${CACHE_BUST}" || fail "Failed to download $1."
     fi
 }
 
