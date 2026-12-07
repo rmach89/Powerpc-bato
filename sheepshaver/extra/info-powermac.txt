@@ -15,7 +15,11 @@ A .sheep file is plain text. You can edit it:
   disk /userdata/saves/powermac/games/Bugdom.dsk    extra hard disk
   cdrom /userdata/roms/powermacinstall/Myst.iso     CD in the drive
   autostart Macintosh HD:Myst:Myst                  program to open (Volume:Folder:Program)
-  mobygames 1234                                    MobyGames game id (for the scraper)
+  launchbox 151906                                  LaunchBox game id (for the box art scraper)
+  mobygames 1234                                    MobyGames game id (for that scraper)
+
+Box art: new games get their covers and a 3D box from the free LaunchBox Games
+Database automatically. To scrape everything: F1 > Power Mac Scraper (LaunchBox).
 
 Controller: left stick = mouse, A = click, D-pad = arrow keys, B = Return.
 Hotkey+Select = shut Mac OS down and go back to ES. Hotkey+Start = quit at once.

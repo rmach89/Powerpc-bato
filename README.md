@@ -53,8 +53,13 @@ Pick a game in **Power Macintosh**. Mac OS boots, **opens the game by itself**, 
 
 ## Art
 
-- **ScreenScraper** (built into ES, free account): the systems use the Macintosh platform, which is ScreenScraper's Mac OS list. In ES's scraper settings you can choose **Box 3D** as the image source.
-- **MobyGames** (optional, needs your own API key): **F1 > Power Mac Scraper**. It renders its own 3D boxes from the front, spine and back scans. See `mobygames.py` for the details.
+- **LaunchBox Games Database** (free, no account, used by default): newly added games get their art automatically. **F1 > Power Mac Scraper (LaunchBox)** scrapes everything. Each game gets:
+  - front, back and disc scans
+  - screenshots, a clear logo, description, date, developer, publisher, genre and rating
+  - a **3D box** rendered from the front, spine and back scans. When a game has no spine scan, the spine is made from the cover.
+  It downloads LaunchBox's public database once a month and keeps only the Mac games from it. If it picks the wrong game, add `launchbox <id>` to the game's `.sheep` file; the id is the number in the game's gamesdb.launchbox-app.com address.
+- **MobyGames** (optional, needs your own API key): **F1 > Power Mac Scraper (MobyGames)**.
+- **ES's built-in scrapers:** ScreenScraper has little classic Mac art. TheGamesDB (Batocera's Mac OS platform) is worth a try.
 - System logos for themes that use `art/logos/<system>.png`, such as Carbon, are linked in automatically.
 
 ## Where things live

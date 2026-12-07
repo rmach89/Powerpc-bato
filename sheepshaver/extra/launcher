@@ -120,9 +120,13 @@ write_sheep() {        # write_sheep <name>: the game's entry in Power Macintosh
         [ -n "${autostart}" ] && echo "autostart ${autostart}"
     } > "${sheep}"
     echo "Made ${sheep}"
-    if grep -q '^api_key=..*' /userdata/system/configs/sheepshaver/mobygames.conf 2>/dev/null; then
-        (python3 "${ADDON_DIR}/mobygames.py" scrape "$(basename "${sheep}")" >> /userdata/system/logs/sheepshaver-scrape.log 2>&1) &
-    fi
+    # Box art in the background: LaunchBox (free), then MobyGames if you have a key
+    (
+        python3 "${ADDON_DIR}/launchbox.py" scrape "$(basename "${sheep}")"
+        if grep -q '^api_key=..*' /userdata/system/configs/sheepshaver/mobygames.conf 2>/dev/null; then
+            python3 "${ADDON_DIR}/mobygames.py" scrape "$(basename "${sheep}")"
+        fi
+    ) >> /userdata/system/logs/sheepshaver-scrape.log 2>&1 &
 }
 
 finish_added() {       # the game is in Power Macintosh: say so and return to ES
@@ -159,7 +163,7 @@ play)
                 esac
                 ;;
             autostart) autostart="${value}" ;;
-            mobygames) ;;                       # used by the scraper
+            mobygames|launchbox) ;;             # used by the scrapers
             *) extra_prefs+=("${key} ${value}") ;;
         esac
     done < "${rom}"

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Power Mac Scraper (LaunchBox)
+Comment=Free box art, 3D boxes and info for Power Macintosh games from the LaunchBox Games Database
+Exec=xterm -T "Power Mac Scraper" -geometry 110x30 -e sh -c "python3 /userdata/system/add-ons/sheepshaver/launchbox.py scrape; echo; echo Press Enter to close.; read x"
+Icon=/userdata/system/add-ons/sheepshaver/art/icon-powermac.png
+Terminal=false
+Categories=Game;batocera.linux;

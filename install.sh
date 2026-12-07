@@ -70,7 +70,7 @@ mv -f "${WORK_DIR}/SheepShaver" "${ADDON_DIR}/SheepShaver"
 rm -rf "${WORK_DIR}"
 rm -rf "${ADDON_DIR}/rootfs" "${ADDON_DIR}/art"
 
-for f in launcher setup macimage.py mobygames.py box3d.py blank-system-8g.bin.xz COPYING; do
+for f in launcher setup macimage.py mobygames.py launchbox.py box3d.py blank-system-8g.bin.xz COPYING; do
     fetch "sheepshaver/extra/${f}" "${ADDON_DIR}/${f}"
 done
 fetch uninstall.sh "${ADDON_DIR}/uninstall.sh"
@@ -84,7 +84,7 @@ done
 for sys in powermac powermacinstall; do
     fetch sheepshaver/extra/powermac.keys "${ADDON_DIR}/rootfs/usr/share/evmapy/${sys}.keys"
 done
-for f in PowerMac-Setup SheepShaver PowerMac-Scraper PowerMac-Uninstall; do
+for f in PowerMac-Setup SheepShaver PowerMac-LaunchBox PowerMac-Scraper PowerMac-Uninstall; do
     fetch "sheepshaver/extra/desktop/${f}.desktop" "${ADDON_DIR}/rootfs/usr/share/applications/${f}.desktop"
 done
 
