@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Classic-Mac disk image tool for the SheepShaver add-on (standard library only).
 
+  macimage.py info <image>                      describe the image (for troubleshooting)
   macimage.py kind <image>                      udif, hfs, hfsplus or unknown
   macimage.py convert <in.dmg> <out>            UDIF .dmg -> raw image (zlib/bzip2/ADC/raw/lzma)
   macimage.py extract-rom <image> <out>         copy the "Mac OS ROM" file out of a Mac OS CD/disk
@@ -433,6 +434,47 @@ def has_system(path):
             if any(e.parent in sys_ids and e.name in ("System", "Finder") for e in cat.files):
                 return True
     return False
+
+
+def info(path):
+    """Describe an image: partitions, volumes, and files that look like the ROM."""
+    size = os.path.getsize(path)
+    print("file: %s (%d bytes)" % (path, size))
+    with open(path, "rb") as f:
+        print("udif .dmg: %s" % is_udif(f))
+        f.seek(0)
+        b0 = f.read(512)
+        print("block 0: %r" % b0[:8])
+        f.seek(0x8001)
+        print("ISO 9660: %s" % (f.read(5) == b"CD001"))
+        f.seek(1024)
+        print("signature at 1024: %r" % f.read(2))
+        if b0[:2] == b"ER":
+            bsize = struct.unpack(">H", b0[2:4])[0]
+            print("Apple partition map, block size %d" % bsize)
+            for stride in sorted({SECTOR, bsize or SECTOR}):
+                for i in range(1, 64):
+                    f.seek(i * stride)
+                    pm = f.read(SECTOR)
+                    if pm[:2] != b"PM":
+                        break
+                    start, count = struct.unpack(">II", pm[8:16])
+                    print("  [stride %d] #%d %-24s %-24s start %d count %d" % (
+                        stride, i, pm[16:48].split(b"\0")[0].decode("mac_roman"),
+                        pm[48:80].split(b"\0")[0].decode("mac_roman"), start, count))
+        vols = find_volumes(f)
+        print("volumes found: %s" % vols)
+        for base, kind in vols:
+            try:
+                cat = Catalog(f, base, kind)
+            except Exception as e:  # noqa: BLE001 - this is a diagnostic
+                print("  %s at %d: catalog error: %s" % (kind, base, e))
+                continue
+            print("  %s at %d: \"%s\", %d files, %d folders, blessed %s" % (
+                kind, base, cat.volume_name, len(cat.files), len(cat.folders), cat.blessed))
+            for e in cat.files:
+                if "rom" in e.name.lower() or e.name in ("System", "Finder"):
+                    print("    %s  (%d bytes, type %r)" % (cat.path_of(e), e.size, e.ftype))
 
 
 def kind_of(path):
@@ -954,7 +996,9 @@ def main(argv):
         return 2
     cmd, args = argv[1], argv[2:]
     try:
-        if cmd == "kind":
+        if cmd == "info":
+            info(args[0])
+        elif cmd == "kind":
             print(kind_of(args[0]))
         elif cmd == "convert":
             convert_udif(args[0], args[1])
