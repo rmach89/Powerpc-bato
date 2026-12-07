@@ -70,12 +70,12 @@ mv -f "${WORK_DIR}/SheepShaver" "${ADDON_DIR}/SheepShaver"
 rm -rf "${WORK_DIR}"
 rm -rf "${ADDON_DIR}/rootfs" "${ADDON_DIR}/art"
 
-for f in launcher setup macimage.py mobygames.py launchbox.py box3d.py blank-system-8g.bin.xz COPYING; do
+for f in launcher setup macimage.py mobygames.py launchbox.py box3d.py blank-system-8g.bin.gz COPYING; do
     fetch "sheepshaver/extra/${f}" "${ADDON_DIR}/${f}"
 done
 fetch uninstall.sh "${ADDON_DIR}/uninstall.sh"
 chmod +x "${ADDON_DIR}/launcher" "${ADDON_DIR}/setup" "${ADDON_DIR}/uninstall.sh"
-rm -f "${ADDON_DIR}/blank-hfsplus-4g.bin.xz" "${ADDON_DIR}/blank-system-4g.bin.xz" "${ADDON_DIR}/blank-game-1g.bin.xz" "${ADDON_DIR}/sheepshaver-logo.png"
+rm -f "${ADDON_DIR}/blank-system-8g.bin.xz" "${ADDON_DIR}/blank-hfsplus-4g.bin.xz" "${ADDON_DIR}/blank-system-4g.bin.xz" "${ADDON_DIR}/blank-game-1g.bin.xz" "${ADDON_DIR}/sheepshaver-logo.png"
 for f in logo-powermac.png logo-powermacinstall.png icon-powermac.png icon-sheepshaver.png icon-uninstall.png; do
     fetch "sheepshaver/extra/art/${f}" "${ADDON_DIR}/art/${f}"
 done

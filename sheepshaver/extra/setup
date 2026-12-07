@@ -15,7 +15,7 @@
 ADDON_DIR="/userdata/system/add-ons/sheepshaver"
 BIOS_DIR="/userdata/bios/sheepshaver"
 MACIMAGE="${ADDON_DIR}/macimage.py"
-BLANK="${ADDON_DIR}/blank-system-8g.bin.xz"
+BLANK="${ADDON_DIR}/blank-system-8g.bin.gz"
 SAVES_DIR="/userdata/saves/powermac"
 SYSTEM_DISK="${SAVES_DIR}/System.dsk"
 

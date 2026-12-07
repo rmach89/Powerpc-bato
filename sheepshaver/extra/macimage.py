@@ -20,8 +20,7 @@ HFS volumes with an embedded HFS+ volume. Writes only to HFS+ system disks,
 logging the original bytes first so a failed change is rolled back.
 """
 import base64
-import bz2
-import lzma
+import gzip
 import os
 import plistlib
 import re
@@ -29,6 +28,16 @@ import struct
 import sys
 import time
 import zlib
+
+# Batocera's Python may be built without bz2 / lzma: only some .dmg files need them
+try:
+    import bz2
+except ImportError:
+    bz2 = None
+try:
+    import lzma
+except ImportError:
+    lzma = None
 
 SECTOR = 512
 ROM_NAMES = ("Mac OS ROM",)
@@ -131,10 +140,16 @@ def convert_udif(src, dst):
                     elif kind == 0x80000005:
                         block = zlib.decompress(raw)
                     elif kind == 0x80000006:
+                        if bz2 is None:
+                            raise ImageError("this .dmg uses bzip2 compression, which this Python lacks; "
+                                             "use an .iso, .toast or zlib-compressed .dmg instead")
                         block = bz2.decompress(raw)
                     elif kind == 0x80000004:
                         block = adc_decompress(raw, length)
                     elif kind == 0x80000008:
+                        if lzma is None:
+                            raise ImageError("this .dmg uses LZMA compression, which this Python lacks; "
+                                             "use an .iso, .toast or zlib-compressed .dmg instead")
                         block = lzma.decompress(raw)
                     elif kind == 0x80000007:
                         raise ImageError("this .dmg uses LZFSE compression, which is not supported; "
@@ -863,7 +878,15 @@ def write_blank(template, dst, name=None):
     """Template: b'SSBLANK1', u64 size, then (u64 offset, u32 len, data)* blocks.
     The new disk gets its own name and creation date so Mac OS (and aliases)
     can tell disks apart."""
-    with lzma.open(template, "rb") if template.endswith(".xz") else open(template, "rb") as t:
+    if template.endswith(".xz"):
+        if lzma is None:
+            raise ImageError("this Python cannot read .xz files")
+        opener = lzma.open
+    elif template.endswith(".gz"):
+        opener = gzip.open
+    else:
+        opener = open
+    with opener(template, "rb") as t:
         if t.read(8) != b"SSBLANK1":
             raise ImageError("bad blank disk template")
         size = struct.unpack(">Q", t.read(8))[0]
@@ -911,7 +934,7 @@ def rename_volume(path, name):
 
 def make_template(src, dst, block=4096):
     size = os.path.getsize(src)
-    with open(src, "rb") as f, lzma.open(dst, "wb") as out:
+    with open(src, "rb") as f, gzip.open(dst, "wb", compresslevel=9) as out:
         out.write(b"SSBLANK1" + struct.pack(">Q", size))
         off = 0
         while True:
@@ -965,7 +988,7 @@ def main(argv):
         else:
             print(__doc__)
             return 2
-    except (ImageError, OSError, ValueError, struct.error, zlib.error, lzma.LZMAError, IndexError, TypeError) as e:
+    except (ImageError, OSError, ValueError, struct.error, zlib.error, EOFError, IndexError, TypeError) as e:
         print("ERROR: %s" % e, file=sys.stderr)
         return 1
     return 0
