@@ -135,6 +135,22 @@ finish_added() {       # the game is in Power Macintosh: say so and return to ES
     exit 0
 }
 
+# Mac OS not set up yet? Set it up now from the CD image in the bios folder,
+# whatever was picked (fullscreen when started from ES).
+setup_fullscreen=false
+if [ "${mode}" != "setup" ]; then
+    if [ -z "$(find_rom)" ] || ! macimage has-system "${SYSTEM_DISK}" >/dev/null 2>&1; then
+        if [ -n "$(find "${BIOS_DIR}" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.toast' -o -iname '*.cdr' -o -iname '*.dmg' -o -iname '*.img' \) | head -n1)" ]; then
+            [ "${mode}" = "desktop" ] || setup_fullscreen=true
+            [ "${mode}" = "install" ] && notify "Mac OS comes first: installing it now. Pick the game again afterwards."
+            notify "Setting up Mac OS from your CD image: run Mac OS Install, pick Macintosh HD, click Start, then Special > Shut Down."
+            mode="setup"
+            rom=""
+            SYSTEM="powermac"
+        fi
+    fi
+fi
+
 case "${mode}" in
 setup)
     setup_out="$("${ADDON_DIR}/setup" --quiet 2>&1)" || fail "$(echo "${setup_out}" | tail -n1 | sed 's/^ERROR: //')"
@@ -251,7 +267,7 @@ install)
 esac
 
 mac_rom="$(find_rom)"
-[ -n "${mac_rom}" ] || fail "No Mac OS ROM in ${BIOS_DIR}. Put your Mac OS 9 CD image there and run F1 > Applications > Power Mac Setup."
+[ -n "${mac_rom}" ] || fail "No Mac OS ROM in ${BIOS_DIR}. Put your Mac OS 9 CD image (or its \"Mac OS ROM\" file) there and pick Mac OS 9 again."
 [ -f "${SYSTEM_DISK}" ] || fail "Mac OS is not set up yet. Put your Mac OS 9 CD image in ${BIOS_DIR} and run F1 > Applications > Power Mac Setup."
 
 # The programs on Macintosh HD before installing, to spot the new game after
@@ -288,7 +304,8 @@ if [ "${resolution}" = "native" ]; then
     [[ "${resolution}" =~ ^[0-9]+x[0-9]+$ ]] || resolution="1024x768"
 fi
 case "${mode}" in
-    setup|desktop) screen="win/1024/768" ;;
+    setup|desktop) screen="win/1024/768"
+                   [ "${setup_fullscreen}" = "true" ] && screen="dga/${resolution%x*}/${resolution#*x}" ;;
     *) screen="dga/${resolution%x*}/${resolution#*x}" ;;
 esac
 
