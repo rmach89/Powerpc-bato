@@ -471,9 +471,14 @@ export SHEEPSHAVER_EXIT_APP="${exit_app}"
 
 # Game mode: playing a game shows its box art while Mac OS starts and shuts
 # down, and only the game itself in between (SheepShaver hides the rest)
-unset SHEEPSHAVER_VEIL SHEEPSHAVER_SPLASH
+unset SHEEPSHAVER_VEIL SHEEPSHAVER_SPLASH SHEEPSHAVER_BOOT_MS SHEEPSHAVER_BOOT_TIME_FILE
 if [ "${mode}" = "play" ] && [ -n "${exit_app}" ] && [ "$(conf_get sheepshaver_game_mode 1)" = "1" ]; then
     export SHEEPSHAVER_VEIL=1
+    # the loading bar fills over the time this game took to start last time
+    boot_file="${SAVES_DIR}/.boot-ms-$(basename "${rom}" | tr -c 'A-Za-z0-9._-' '_')"
+    export SHEEPSHAVER_BOOT_TIME_FILE="${boot_file}"
+    SHEEPSHAVER_BOOT_MS="$(head -c 12 "${boot_file}" 2>/dev/null | tr -cd 0-9)"
+    export SHEEPSHAVER_BOOT_MS
     splash="/tmp/sheepshaver-splash.bmp"
     if SHEEPSHAVER_ROMS="${ROMS_DIR}" python3 - "$(basename "${rom}")" "${splash}" <<'PY' 2>/dev/null
 import os, sys
