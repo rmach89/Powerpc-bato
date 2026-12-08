@@ -8,7 +8,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mobygames as m  # noqa: E402
 
 FIELDS = (
-    ("name", "Mac OS 9"),
+    ("name", "Mac OS 9 Desktop"),
+    # ES sorts by sortname when there is one: "!" comes before any letter or
+    # number, so the desktop stays at the top of Power Macintosh
+    ("sortname", "!Mac OS 9 Desktop"),
     ("desc", "Apple's last classic Mac operating system, released in October 1999. "
              "Mac OS 9 introduced Sherlock 2 for searching your Mac and the web, Multiple "
              "Users, Keychain password storage, AppleScript over TCP/IP and software updates "
@@ -29,6 +32,9 @@ def main():
     force = "--force" in sys.argv
     tree = m.load_gamelist()
     game = m.entry_for(tree, "Mac OS 9.sheep")
+    # the name earlier versions gave it is updated too
+    if (game.findtext("name") or "").strip() == "Mac OS 9":
+        game.find("name").text = "Mac OS 9 Desktop"
     for tag, value in FIELDS:
         m.set_field(game, tag, value, force)
     m.save_gamelist(tree)
