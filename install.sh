@@ -9,6 +9,7 @@
 #   SHEEPSHAVER_OS=<path or link>   your own Mac OS 9 install CD image
 #   SHEEPSHAVER_MOBY_KEY=<key>      your MobyGames API key, for the scraper
 #   SHEEPSHAVER_SRC=<folder>        install from a local copy of the repo
+#   SHEEPSHAVER_NO_AUTOSETUP=1      don't start installing Mac OS right away
 #
 # Installs to /userdata/system/add-ons/sheepshaver and a service
 # (/userdata/system/services/sheepshaver) that links it into the system at
@@ -190,7 +191,28 @@ EOF
     echo
     echo "${APP_NAME} is installed."
     if [ -n "${os_image}" ] || have_os_image; then
-        "${ADDON_DIR}/setup" ${os_image:+"${os_image}"} || echo "Mac OS setup did not finish; see above. Run ${ADDON_DIR}/setup again any time."
+        if "${ADDON_DIR}/setup" ${os_image:+"${os_image}"}; then
+            # Mac OS not installed yet: start installing it straight away, through
+            # ES once it is back up (the same as picking Mac OS 9 Desktop)
+            if ! python3 "${ADDON_DIR}/macimage.py" has-system "${SAVES_DIR}/System.dsk" >/dev/null 2>&1 \
+                    && [ -z "${SHEEPSHAVER_NO_AUTOSETUP:-}" ]; then
+                echo
+                echo "Mac OS will now install by itself on the TV (10-20 minutes) and return to"
+                echo "EmulationStation when done. Leave the controller alone meanwhile."
+                setsid bash -c '
+                    for i in $(seq 1 90); do
+                        sleep 2
+                        curl -s -m 2 http://127.0.0.1:1234/runningGame >/dev/null 2>&1 && break
+                    done
+                    sleep 8
+                    curl -s -m 5 http://127.0.0.1:1234/reloadgames >/dev/null 2>&1
+                    sleep 6
+                    curl -s -m 5 -X POST -d "$1" http://127.0.0.1:1234/launch >/dev/null 2>&1
+                ' _ "${ROM_DIR}/Mac OS 9.sheep" </dev/null >/dev/null 2>&1 &
+            fi
+        else
+            echo "Mac OS setup did not finish; see above. Run ${ADDON_DIR}/setup again any time."
+        fi
     elif [ ! -f "${SAVES_DIR}/System.dsk" ]; then
         echo "Next: put your Mac OS 9 install CD image in ${BIOS_DIR}"
         echo "and open F1 > Applications > Power Mac."
