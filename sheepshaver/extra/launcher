@@ -191,6 +191,11 @@ play)
     if [ -n "${autostart}" ] && [ "$(conf_get sheepshaver_exit_on_quit 1)" = "1" ]; then
         exit_app="${autostart##*:}"
     fi
+    # A game's own disk (copied from a read-only image) must be writable:
+    # games open their files for writing, and fail on a locked disk
+    for d in "${disks[@]}"; do
+        case "${d}" in "${GAMES_DIR}"/*) macimage unlock "${d}" >/dev/null 2>&1 ;; esac
+    done
     ;;
 install)
     game_name="$(safe_name "$(basename "${rom%.*}")")"
@@ -252,6 +257,7 @@ install)
             game_disk="${GAMES_DIR}/${game_name}.dsk"
             [ -e "${game_disk}" ] && game_disk="${GAMES_DIR}/${game_name} $(date +%s).dsk"
             cp --sparse=always "${src}" "${game_disk}" || fail "Could not copy ${rom} to ${GAMES_DIR}."
+            macimage unlock "${game_disk}" >/dev/null 2>&1
             disks=("${game_disk}")
             autostart="$(macimage apps "${game_disk}" --games | head -n1)"
             write_sheep "${game_name}"

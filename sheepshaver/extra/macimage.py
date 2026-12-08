@@ -9,6 +9,7 @@
   macimage.py has-system <image>                exit 0 if the disk has an installed System Folder
   macimage.py add-file <disk> <file> [Vol:Folder]  copy a Mac file (BinHex, MacBinary or plain) onto a Mac disk (HFS or HFS+)
   macimage.py remove-file <disk> <Vol:Path>     delete a file from a Mac disk
+  macimage.py unlock <image>                    clear the volumes' locked flags (read-only images)
   macimage.py images <disk>                     list disk images (.img, Disk Copy) on a Mac disk
   macimage.py extract-image <disk> <Vol:Path> <out>  write one of them as a plain disk image
   macimage.py unpack-image <file> <out>         the same for a BinHex/MacBinary disk image file
@@ -779,6 +780,34 @@ def volume_format(path):
             f.seek(base + 1024 + 124)
             return "hfsplus-wrapped" if f.read(2) == b"H+" else "hfs"
     return "none"
+
+
+def unlock(path):
+    """Clear the "locked" flags of every volume on a disk image, so a game
+    copied from a read-only Disk Copy image or CD can write to its own disk.
+    Returns how many volumes were changed."""
+    changed = 0
+    with open(path, "r+b") as f:
+        for base, kind in find_volumes(f):
+            f.seek(base + 1024)
+            hdr = bytearray(f.read(512))
+            if kind == "hfsplus":
+                attr = struct.unpack(">I", hdr[4:8])[0]
+                new = attr & ~((1 << 15) | (1 << 7))
+                if new != attr:
+                    struct.pack_into(">I", hdr, 4, new)
+                    f.seek(base + 1024)
+                    f.write(hdr)
+                    changed += 1
+            else:
+                attr = struct.unpack(">H", hdr[10:12])[0]
+                new = attr & ~((1 << 15) | (1 << 7))
+                if new != attr:
+                    struct.pack_into(">H", hdr, 10, new)
+                    f.seek(base + 1024)
+                    f.write(hdr)
+                    changed += 1
+    return changed
 
 
 def kind_of(path):
@@ -1983,6 +2012,8 @@ def main(argv):
         elif cmd == "add-file":
             path, ftype = add_file(args[0], args[1], args[2] if len(args) > 2 else None)
             print("%s\t%s" % (path, ftype.decode("mac_roman")))
+        elif cmd == "unlock":
+            print(unlock(args[0]))
         elif cmd == "images":
             for p in disk_images(args[0]):
                 print(p)
