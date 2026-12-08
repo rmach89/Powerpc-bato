@@ -28,7 +28,7 @@ MOBY_CONF="/userdata/system/configs/sheepshaver/mobygames.conf"
 SRC="${SHEEPSHAVER_SRC:-}"
 WORK_DIR="/userdata/system/.sheepshaver-install-tmp"
 STEP=0
-STEPS=32
+STEPS=33
 
 fail() {
     echo "ERROR: $1"
@@ -98,7 +98,7 @@ main() {
     rm -rf "${WORK_DIR}"
     rm -rf "${ADDON_DIR}/rootfs" "${ADDON_DIR}/art"
 
-    for f in launcher setup quit scrape cleanup macimage.py macos9-meta.py mobygames.py launchbox.py artsources.py box3d.py COPYING; do
+    for f in launcher setup quit scrape cleanup macimage.py macos9-meta.py mobygames.py launchbox.py artsources.py box3d.py blank-macos-hfs-8g.bin.gz COPYING; do
         fetch "sheepshaver/extra/${f}" "${ADDON_DIR}/${f}"
     done
     fetch uninstall.sh "${ADDON_DIR}/uninstall.sh"

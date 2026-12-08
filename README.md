@@ -23,9 +23,8 @@ To uninstall, use **F1 > Applications > Power Mac Uninstall**, or run `bash /use
 
 You need your own Mac OS 9 install CD image, version 9.0.4 or earlier (`.iso`, `.toast`, `.cdr`, `.img` or `.dmg`).
 1. Put it in `/userdata/bios/sheepshaver/`.
-2. Open **F1 > Applications > Power Mac**. The add-on copies the Mac OS ROM out of the CD, creates an empty 8 GB hard disk, and boots the CD.
-3. Mac OS says the new disk is unreadable: click **Initialize**, choose **Mac OS Extended**, name it Macintosh HD.
-4. Run **Mac OS Install**, pick Macintosh HD, click **Options** and untick **Update Apple Hard Disk Drivers**, then **Start**. When it finishes, choose **Special > Shut Down**.
+2. Open **F1 > Applications > Power Mac**. The add-on copies the Mac OS ROM out of the CD, creates a formatted 8 GB Macintosh HD, and boots the CD.
+3. Mac OS installs by itself: SheepShaver opens **Mac OS Install** on the CD and answers its dialogs, and Mac OS shuts down back to ES when it is done (10-20 minutes). If it gets stuck, finish by hand: run Mac OS Install, pick Macintosh HD, click Start, then Special > Shut Down. (ES option *Automatic Mac OS install* turns this off.)
 
 ## 2. Add games
 

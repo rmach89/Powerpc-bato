@@ -149,7 +149,7 @@ if [ "${mode}" != "setup" ]; then
         if [ -n "$(find "${BIOS_DIR}" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.toast' -o -iname '*.cdr' -o -iname '*.dmg' -o -iname '*.img' \) | head -n1)" ]; then
             [ "${mode}" = "desktop" ] || setup_fullscreen=true
             [ "${mode}" = "install" ] && notify "Mac OS comes first: installing it now. Pick the game again afterwards."
-            notify "Setting up Mac OS from your CD image: Initialize the new disk as Mac OS Extended, run Mac OS Install on it (Options: untick Update Apple Hard Disk Drivers), then Special > Shut Down."
+            notify "Setting up Mac OS from your CD image."
             mode="setup"
             rom=""
             SYSTEM="powermac"
@@ -164,6 +164,20 @@ setup)
     while IFS= read -r cd; do cdroms+=("${cd}"); done < <(find "${BIOS_DIR}" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.toast' -o -iname '*.cdr' \) | sort)
     if [ "${#cdroms[@]}" -gt 0 ] && ! macimage has-system "${SYSTEM_DISK}"; then
         cd_boot=true
+        # Install Mac OS by itself: SheepShaver opens the installer on the CD and
+        # answers its dialogs; Mac OS shuts down when the installer quits
+        if [ "$(conf_get sheepshaver_auto_install 1)" = "1" ]; then
+            for cd in "${cdroms[@]}"; do
+                installer="$(macimage apps "${cd}" --installers 2>/dev/null | grep -i -m1 ':mac os install[^:]*$')"
+                [ -n "${installer}" ] || installer="$(macimage apps "${cd}" --installers 2>/dev/null | head -n1)"
+                [ -n "${installer}" ] && break
+            done
+            if [ -n "${installer}" ]; then
+                export SHEEPSHAVER_AUTOINSTALL="${installer}"
+                exit_app="${installer##*:}"
+                notify "Installing Mac OS by itself (about 10-20 minutes). Leave the controller alone; it returns to ES when done."
+            fi
+        fi
     fi
     ;;
 desktop) ;;

@@ -14,7 +14,7 @@ index d5ba682..dadd424 100644
  			D(bug("stream: work_size %d\n", work_size));
  			if (work_size > stream_len)
 diff --git a/BasiliskII/src/SDL/video_sdl2.cpp b/BasiliskII/src/SDL/video_sdl2.cpp
-index 3c116e6..f4e4543 100644
+index 3c116e6..a9dba20 100644
 --- a/BasiliskII/src/SDL/video_sdl2.cpp
 +++ b/BasiliskII/src/SDL/video_sdl2.cpp
 @@ -910,8 +910,148 @@ static SDL_Surface *init_sdl_video(int width, int height, int depth, Uint32 flag
@@ -180,7 +180,7 @@ index 3c116e6..f4e4543 100644
      // Copy the texture to the display
      if (SDL_RenderCopy(sdl_renderer, sdl_texture, NULL, NULL) != 0) {
  		return -1;
-@@ -2335,8 +2482,107 @@ static int SDLCALL on_sdl_event_generated(void *userdata, SDL_Event * event)
+@@ -2335,8 +2482,281 @@ static int SDLCALL on_sdl_event_generated(void *userdata, SDL_Event * event)
  }
  
  
@@ -252,6 +252,179 @@ index 3c116e6..f4e4543 100644
 +	}
 +}
 +
++// Batocera automatic Mac OS install (SHEEPSHAVER_AUTOINSTALL = "Vol:Folder:App"
++// of the installer on the CD). Once the CD's desktop is up, it opens the
++// installer the way you would from the keyboard (select the desktop, type a
++// name, Command-O, for each folder down to the installer). Then, while the
++// installer is in front, it presses Return whenever the screen has been still
++// for 8 seconds - a dialog waiting for Continue, Agree, Start or Quit; while
++// the installer is copying files the screen keeps changing, so nothing is
++// pressed. When the installer quits, Mac OS shuts down (SHEEPSHAVER_EXIT_APP).
++static const char *ai_keymap = "asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.";
++static int ai_keycode(char c)
++{
++	if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';
++	if (c == ' ') return 0x31;
++	for (int i = 0; i < 0x30; i++)
++		if (ai_keymap[i] && ai_keymap[i] == c) return i;
++	return -1;
++}
++
++struct ai_event { Uint32 at; int code; bool down; };
++static ai_event ai_queue[512];
++static int ai_head = 0, ai_tail = 0;
++static Uint32 ai_clock = 0;
++
++static void ai_push(int code, bool down, Uint32 delay)
++{
++	if (ai_tail >= 512 || code < 0) return;
++	ai_clock += delay;
++	ai_queue[ai_tail].at = ai_clock;
++	ai_queue[ai_tail].code = code;
++	ai_queue[ai_tail].down = down;
++	ai_tail++;
++}
++
++static void ai_tap(int code, Uint32 delay) { ai_push(code, true, delay); ai_push(code, false, 60); }
++
++static void ai_cmd(int code, Uint32 delay)		// Command-<key>
++{
++	ai_push(0x37, true, delay);
++	ai_tap(code, 80);
++	ai_push(0x37, false, 80);
++}
++
++static Uint32 ai_screen_hash(void)
++{
++	if (!guest_surface || !guest_surface->pixels) return 0;
++	const Uint8 *p = (const Uint8 *)guest_surface->pixels;
++	size_t n = (size_t)guest_surface->pitch * guest_surface->h;
++	Uint32 h = 2166136261u;
++	for (size_t i = 0; i < n; i += 97)
++		h = (h ^ p[i]) * 16777619u;
++	return h;
++}
++
++static bool ai_front_is(const char *want_norm)
++{
++	int len = ReadMacInt8(0x910);
++	if (len <= 0 || len > 31) return false;
++	char raw[32], cur[32];
++	for (int i = 0; i < len; i++) raw[i] = ReadMacInt8(0x911 + i);
++	normalize_app_name(raw, len, cur, 24);
++	size_t n = strlen(want_norm) < strlen(cur) ? strlen(want_norm) : strlen(cur);
++	return n >= 3 && strncmp(want_norm, cur, n) == 0;
++}
++
++static void autoinstall_tick(void)
++{
++	static int stage = -1;			// -1 init, 0 wait desktop, 1 typing, 2 wait installer, 3 driving, 4 done
++	static char path[256], app_norm[32];
++	static Uint32 t0 = 0, last_check = 0, still_since = 0, last_press = 0, hash = 0, stage_since = 0;
++	static int tries = 0;
++	static bool installer_seen = false;
++	Uint32 now = SDL_GetTicks();
++
++	if (stage == -1) {
++		const char *env = getenv("SHEEPSHAVER_AUTOINSTALL");
++		if (!env || !*env) { stage = 4; return; }
++		strncpy(path, env, sizeof(path) - 1);
++		path[sizeof(path) - 1] = 0;
++		const char *app = strrchr(path, ':');
++		app = app ? app + 1 : path;
++		normalize_app_name(app, strlen(app), app_norm, 24);
++		stage = 0;
++		t0 = stage_since = now;
++	}
++	if (stage == 4) return;
++
++	// send queued key events
++	while (ai_head < ai_tail && now >= ai_queue[ai_head].at) {
++		if (ai_queue[ai_head].down) ADBKeyDown(ai_queue[ai_head].code);
++		else ADBKeyUp(ai_queue[ai_head].code);
++		ai_head++;
++	}
++	if (ai_head < ai_tail) return;
++	if (stage == 1) { stage = 2; stage_since = now; }
++
++	if (now - last_check < 500) return;
++	last_check = now;
++	Uint32 h = ai_screen_hash();
++	if (h != hash) { hash = h; still_since = now; }
++	Uint32 still = now - still_since;
++
++	switch (stage) {
++	case 0: {	// the Finder's desktop is up and settled (or a minute has passed)
++		bool finder = false;
++		{
++			int len = ReadMacInt8(0x910);
++			char raw[32];
++			if (len > 0 && len < 32) {
++				for (int i = 0; i < len; i++) raw[i] = ReadMacInt8(0x911 + i);
++				finder = (len == 6 && strncasecmp(raw, "Finder", 6) == 0);
++			}
++		}
++		if (ai_front_is(app_norm)) { stage = 3; stage_since = now; break; }
++		if ((finder && still > 6000) || now - t0 > 90000) {
++			// select the desktop, then open each item on the path in turn
++			ai_head = ai_tail = 0;
++			ai_clock = now;
++			ai_push(0x37, true, 200);			// Command-Shift-Up: the desktop
++			ai_push(0x38, true, 60);
++			ai_tap(0x3e, 80);
++			ai_push(0x38, false, 80);
++			ai_push(0x37, false, 60);
++			char item[256];
++			const char *p = path;
++			while (*p) {
++				const char *e = strchr(p, ':');
++				size_t len = e ? (size_t)(e - p) : strlen(p);
++				if (len >= sizeof(item)) len = sizeof(item) - 1;
++				memcpy(item, p, len);
++				item[len] = 0;
++				Uint32 gap = 1500;
++				for (size_t i = 0; i < len && i < 20; i++) {	// type-select the name
++					ai_tap(ai_keycode(item[i]), gap);
++					gap = 90;
++				}
++				ai_cmd(0x1f, 700);				// Command-O
++				ai_clock += 3500;				// let the window open
++				p = e ? e + 1 : p + len;
++			}
++			fprintf(stderr, "Power Mac install: opening %s\n", path);
++			stage = 1;
++		}
++		break;
++	}
++	case 2:		// wait for the installer to come up; try once more if it doesn't
++		if (ai_front_is(app_norm)) { stage = 3; stage_since = now; installer_seen = true; break; }
++		if (now - stage_since > 30000) {
++			if (++tries >= 2) {
++				fprintf(stderr, "Power Mac install: could not open the installer; open it yourself\n");
++				stage = 4;
++			} else {
++				stage = 0;
++				still_since = now - 6000;
++			}
++		}
++		break;
++	case 3:		// answer the installer's dialogs with their default button
++		if (ai_front_is(app_norm)) {
++			installer_seen = true;
++			if (still > 8000 && now - last_press > 8000) {
++				ADBKeyDown(0x24);
++				ADBKeyUp(0x24);
++				last_press = now;
++				still_since = now;
++				fprintf(stderr, "Power Mac install: Return\n");
++			}
++		} else if (installer_seen && now - stage_since > 5000) {
++			stage = 4;		// the installer quit; SHEEPSHAVER_EXIT_APP shuts down
++		}
++		break;
++	}
++}
++
 +static void handle_clean_shutdown(void)
 +{
 +	static bool installed = false;
@@ -260,6 +433,7 @@ index 3c116e6..f4e4543 100644
 +		installed = true;
 +	}
 +	watch_exit_app();
++	autoinstall_tick();
 +	if (quit_deadline && (Sint32)(SDL_GetTicks() - quit_deadline) >= 0) {
 +		quit_full_screen = true;
 +		emerg_quit = true;
@@ -288,7 +462,7 @@ index 3c116e6..f4e4543 100644
  	SDL_Event events[10];
  	const int n_max_events = sizeof(events) / sizeof(events[0]);
  	int n_events;
-@@ -2461,9 +2707,24 @@ static void handle_events(void)
+@@ -2461,9 +2881,24 @@ static void handle_events(void)
  
  			// Window "close" widget clicked
  			case SDL_QUIT:
