@@ -81,19 +81,31 @@ while IFS= read -r image; do
     fi
 done < <(cd_images)
 
-# 3. Copy the Mac OS ROM out of the CD image
+# 3. A Mac OS ROM that SheepShaver supports: keep a good one, set aside one
+#    it can't use, otherwise copy one out of the CD image(s)
 rom="$(find_rom)"
+if [ -n "${rom}" ] && ! macimage check-rom "${rom}" >/dev/null 2>&1; then
+    say "$(basename "${rom}") is a ROM SheepShaver cannot use ($(macimage check-rom "${rom}" 2>/dev/null)); setting it aside."
+    mv -f "${rom}" "${rom}.unsupported"
+    rom=""
+fi
+rom_error=""
 if [ -z "${rom}" ]; then
+    say "Looking for a Mac OS ROM SheepShaver can use..."
     while IFS= read -r image; do
         case "$(macimage kind "${image}")" in hfs|hfsplus) ;; *) continue ;; esac
-        if macimage extract-rom "${image}" "${BIOS_DIR}/Mac OS ROM" 2>/dev/null; then
+        if found="$(macimage extract-rom "${image}" "${BIOS_DIR}/Mac OS ROM" 2>/tmp/sheepshaver-rom.err)"; then
             rom="${BIOS_DIR}/Mac OS ROM"
-            say "Copied the Mac OS ROM from $(basename "${image}")."
+            say "Copied the Mac OS ROM from $(basename "${image}"): ${found}"
             break
         fi
+        rom_error="$(sed 's/^ERROR: //' /tmp/sheepshaver-rom.err)"
     done < <(cd_images)
 fi
-[ -n "${rom}" ] || fail "No Mac OS ROM found. Put a Mac OS 9 install CD image (or the \"Mac OS ROM\" file from one) in ${BIOS_DIR}."
+if [ -z "${rom}" ]; then
+    [ -n "${rom_error}" ] && fail "${rom_error}"
+    fail "No Mac OS ROM found. Put a Mac OS 9 install CD image (or a \"Mac OS ROM\" file) in ${BIOS_DIR}."
+fi
 
 # 4. A blank, formatted Mac hard disk to install Mac OS on (kept with the saves)
 [ -d /userdata/saves/powerpc ] && [ ! -e "${SAVES_DIR}" ] && mv /userdata/saves/powerpc "${SAVES_DIR}"

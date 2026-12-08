@@ -5,6 +5,7 @@
   macimage.py kind <image>                      udif, hfs, hfsplus or unknown
   macimage.py convert <in.dmg> <out>            UDIF .dmg -> raw image (zlib/bzip2/ADC/raw/lzma)
   macimage.py extract-rom <image> <out>         copy the "Mac OS ROM" file out of a Mac OS CD/disk
+  macimage.py check-rom <file>                  exit 0 if SheepShaver supports this ROM file
   macimage.py has-system <image>                exit 0 if the disk has an installed System Folder
   macimage.py volname <image>                   print the volume name
   macimage.py apps <image> [--games]            list programs: "Volume:Folder:App" per line, best first
@@ -404,27 +405,132 @@ def first_catalog(path):
     raise ImageError("no Mac volume found in %s" % os.path.basename(path))
 
 
+# ---------------------------------------------------------------- ROM check
+
+ROM_SIZE = 4 * 1024 * 1024
+SUPPORTED_ROMS = (b"Boot TNT", b"Boot Alchemy", b"Boot Zanzibar", b"Boot Gazelle",
+                  b"Boot Gossamer", b"NewWorld")
+ROM_ADVICE = ('SheepShaver needs an older "Mac OS ROM": the one from a Mac OS 8.6 CD, '
+              'the Mac OS 8.6 Update, or Apple\'s "Mac OS ROM Update 1.0". Put that file in '
+              '/userdata/bios/sheepshaver as "Mac OS ROM" (your Mac OS 9.0.4 CD still installs fine with it).')
+
+
+def decode_lzss(src, out_size=ROM_SIZE):
+    """Port of SheepShaver's decode_lzss (rom_patches.cpp)."""
+    dest = bytearray()
+    dictionary = bytearray(0x1000)
+    dict_idx = 0xFEE
+    run_mask = 0
+    i, n = 0, len(src)
+    while i < n and len(dest) < out_size:
+        if run_mask < 0x100:
+            run_mask = src[i] | 0xFF00
+            i += 1
+            if i >= n:
+                break
+        bit = run_mask & 1
+        run_mask >>= 1
+        if bit:
+            c = src[i]
+            i += 1
+            dictionary[dict_idx] = c
+            dict_idx = (dict_idx + 1) & 0xFFF
+            dest.append(c)
+        else:
+            if i + 1 >= n:
+                break
+            idx = src[i] | ((src[i + 1] << 4) & 0xF00)
+            cnt = (src[i + 1] & 0x0F) + 3
+            i += 2
+            for _ in range(cnt):
+                c = dictionary[idx]
+                dictionary[dict_idx] = c
+                dict_idx = (dict_idx + 1) & 0xFFF
+                idx = (idx + 1) & 0xFFF
+                dest.append(c)
+    return bytes(dest)
+
+
+def decode_rom(data):
+    """The 4 MB ROM inside a ROM file, as SheepShaver's DecodeROM does; None if not a ROM."""
+    if len(data) == ROM_SIZE:
+        return data
+    if not data.startswith(b"<CHRP-BOOT>"):
+        return None
+    head = data[:0x10000]
+
+    def hexbefore(key):
+        k = head.find(key)
+        if k < 7:
+            return None
+        try:
+            return int(head[k - 7:k - 1], 16)
+        except ValueError:
+            return None
+
+    off, size = hexbefore(b"constant lzss-offset"), hexbefore(b"constant lzss-size")
+    if off is None:
+        off, size = hexbefore(b"constant parcels-offset"), hexbefore(b"constant parcels-size")
+    if off is None or size is None:
+        return None
+    if data[off:off + 4] == b"prcl":
+        parcels, out, poff = data[off:off + size], bytearray(), 0x14
+        guard = 0
+        while poff and guard < 1000:
+            guard += 1
+            nxt, ptype = struct.unpack(">II", parcels[poff:poff + 8])
+            if ptype == 0x726F6D20:              # 'rom '
+                lzss_off = struct.unpack(">I", parcels[poff + 8:poff + 12])[0]
+                out += decode_lzss(parcels[poff + lzss_off:nxt])
+            poff = nxt
+        return bytes(out)
+    return decode_lzss(data[off:off + size])
+
+
+def rom_type(data):
+    """(supported, name) for a ROM file's contents."""
+    rom = decode_rom(data)
+    if rom is None or len(rom) < 0x30D064 + 16:
+        return False, "not a Mac ROM"
+    ident = rom[0x30D064:0x30D064 + 16].split(b"\0")[0]
+    for known in SUPPORTED_ROMS:
+        if ident.startswith(known):
+            return True, known.decode()
+    return False, ident.decode("mac_roman", "replace").strip() or "unknown"
+
+
+def check_rom(path):
+    with open(path, "rb") as f:
+        return rom_type(f.read())
+
+
 def extract_rom(src, dst):
+    """Copy a ROM SheepShaver supports out of a Mac OS CD/disk; try every candidate."""
     with open(src, "rb") as f:
         if is_udif(f):
             raise ImageError("convert the .dmg first")
-        best = None
+        candidates = []
         for cat in catalogs(f):
             sys_ids = cat.system_folder_ids()
             for e in cat.files:
-                if e.name in ROM_NAMES and e.size > 1024 * 1024:
-                    if e.parent in sys_ids:
-                        best = e
-                        break
-                    best = best or e
-            if best:
-                break
-        if not best:
+                if (e.name in ROM_NAMES or "rom" in e.name.lower()) and e.size > 1024 * 1024:
+                    candidates.append((0 if e.parent in sys_ids else 1, cat.path_of(e), e))
+        if not candidates:
             raise ImageError('no "Mac OS ROM" file found in this image')
-        data = best.data.read_all()
-    with open(dst + ".part", "wb") as out:
-        out.write(data)
-    os.replace(dst + ".part", dst)
+        rejected = []
+        for _rank, path, e in sorted(candidates, key=lambda c: c[0]):
+            try:
+                data = e.data.read_all()
+            except ImageError:
+                continue
+            ok, kind = rom_type(data)
+            if ok:
+                with open(dst + ".part", "wb") as out:
+                    out.write(data)
+                os.replace(dst + ".part", dst)
+                return path, kind
+            rejected.append("%s (%s)" % (path, kind))
+    raise ImageError("the ROM on this disc is too new for SheepShaver: %s. %s" % ("; ".join(rejected), ROM_ADVICE))
 
 
 def has_system(path):
@@ -1003,7 +1109,14 @@ def main(argv):
         elif cmd == "convert":
             convert_udif(args[0], args[1])
         elif cmd == "extract-rom":
-            extract_rom(args[0], args[1])
+            path, kind = extract_rom(args[0], args[1])
+            print("%s (%s)" % (path, kind))
+        elif cmd == "check-rom":
+            ok, kind = check_rom(args[0])
+            print(kind)
+            if not ok:
+                print("ERROR: %s is a ROM SheepShaver does not support (%s). %s" % (args[0], kind, ROM_ADVICE), file=sys.stderr)
+            return 0 if ok else 1
         elif cmd == "has-system":
             return 0 if has_system(args[0]) else 1
         elif cmd == "volname":

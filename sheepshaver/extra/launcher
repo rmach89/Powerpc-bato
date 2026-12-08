@@ -267,6 +267,17 @@ install)
 esac
 
 mac_rom="$(find_rom)"
+# Check the ROM once (and again if it changes), so an unusable ROM gets a clear message
+if [ -n "${mac_rom}" ]; then
+    stamp="${SAVES_DIR}/.rom-ok-$(stat -c %s-%Y "${mac_rom}" 2>/dev/null)"
+    if [ ! -f "${stamp}" ]; then
+        if rom_msg="$(macimage check-rom "${mac_rom}" 2>&1)"; then
+            rm -f "${SAVES_DIR}"/.rom-ok-*; touch "${stamp}"
+        else
+            fail "$(echo "${rom_msg}" | tail -n1 | sed 's/^ERROR: //')"
+        fi
+    fi
+fi
 [ -n "${mac_rom}" ] || fail "No Mac OS ROM in ${BIOS_DIR}. Put your Mac OS 9 CD image (or its \"Mac OS ROM\" file) there and pick Mac OS 9 again."
 [ -f "${SYSTEM_DISK}" ] || fail "Mac OS is not set up yet. Put your Mac OS 9 CD image in ${BIOS_DIR} and run F1 > Applications > Power Mac Setup."
 
