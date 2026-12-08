@@ -28,7 +28,7 @@ MOBY_CONF="/userdata/system/configs/sheepshaver/mobygames.conf"
 SRC="${SHEEPSHAVER_SRC:-}"
 WORK_DIR="/userdata/system/.sheepshaver-install-tmp"
 STEP=0
-STEPS=29
+STEPS=30
 
 fail() {
     echo "ERROR: $1"
@@ -98,7 +98,7 @@ main() {
     rm -rf "${WORK_DIR}"
     rm -rf "${ADDON_DIR}/rootfs" "${ADDON_DIR}/art"
 
-    for f in launcher setup quit scrape macimage.py mobygames.py launchbox.py box3d.py COPYING; do
+    for f in launcher setup quit scrape macimage.py macos9-meta.py mobygames.py launchbox.py box3d.py COPYING; do
         fetch "sheepshaver/extra/${f}" "${ADDON_DIR}/${f}"
     done
     fetch uninstall.sh "${ADDON_DIR}/uninstall.sh"
@@ -144,6 +144,8 @@ main() {
     if [ ! -e "${ROM_DIR}/Mac OS 9.sheep" ]; then
         printf '# Boots Mac OS 9 to the desktop.\n' > "${ROM_DIR}/Mac OS 9.sheep"
     fi
+    # Its description, developer, date... in the game list (empty fields only)
+    python3 "${ADDON_DIR}/macos9-meta.py" || echo "WARNING: could not add the Mac OS 9 details to the game list."
     cat > "${BIOS_DIR}/info.txt" <<'EOF'
 Power Mac (SheepShaver) needs your own copy of Mac OS 9 (9.0.4 or earlier).
 
