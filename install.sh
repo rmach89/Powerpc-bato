@@ -145,9 +145,11 @@ Power Mac (SheepShaver) needs your own copy of Mac OS 9 (9.0.4 or earlier).
 
 Put your Mac OS 9 install CD image here (.iso .toast .cdr .img or .dmg) and
 open F1 > Applications > SheepShaver. It converts a .dmg, copies the
-"Mac OS ROM" file out of the CD, creates a formatted 8 GB "Macintosh HD"
-(/userdata/saves/powermac/System.dsk) and boots the CD: run "Mac OS Install",
-pick Macintosh HD, click Start, then Special > Shut Down when it is done.
+"Mac OS ROM" file out of the CD, creates an empty 8 GB hard disk
+(/userdata/saves/powermac/System.dsk) and boots the CD. In Mac OS: click
+Initialize, choose Mac OS Extended, name it Macintosh HD; run "Mac OS Install",
+pick Macintosh HD, click Options and untick "Update Apple Hard Disk Drivers",
+click Start, then Special > Shut Down when it is done.
 Remove the CD image from here afterwards.
 
 Already have a SheepShaver Mac OS disk? Put it at
