@@ -9,33 +9,63 @@ CONF="/userdata/system/configs/sheepshaver/mobygames.conf"
 
 current_key() { sed -n 's/^[[:space:]]*api_key[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p' "${CONF}" 2>/dev/null | tail -n1; }
 
-# Ask for a MobyGames API key (when run in a window; 30 s, then go on without)
+save_key() {
+    [ -f "${CONF}" ] || SHEEPSHAVER_MOBY_CONF="${CONF}" python3 -c "import sys; sys.path.insert(0, '${ADDON_DIR}'); import mobygames; mobygames.write_default_conf()"
+    if grep -q '^[[:space:]]*api_key[[:space:]]*=' "${CONF}"; then
+        sed -i "s|^[[:space:]]*api_key[[:space:]]*=.*|api_key=$1|" "${CONF}"
+    else
+        echo "api_key=$1" >> "${CONF}"
+    fi
+}
+
+# ask_key: read a key (30 s); saves it if MobyGames accepts it
+ask_key() {
+    local new_key
+    printf 'Type your MobyGames API key, or press Enter to skip: '
+    if ! read -r -t 30 new_key; then echo; return 1; fi
+    new_key="$(printf '%s' "${new_key}" | tr -d '[:space:]')"
+    [ -n "${new_key}" ] || return 1
+    if ! [[ "${new_key}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+        echo "That doesn't look like an API key."
+        return 2
+    fi
+    python3 "${ADDON_DIR}/mobygames.py" check-key "${new_key}"
+    case $? in
+        3) echo "MobyGames says that key is invalid; not saved."; return 2 ;;
+        4) echo "(MobyGames can't be reached to check it right now; saving it anyway.)" ;;
+    esac
+    save_key "${new_key}"
+    echo "Saved; it will be used from now on."
+}
+
+# The key is asked for once and kept. It is asked for again only if MobyGames
+# says the saved key is invalid (or with "scrape --new-key").
+new_key_wanted=false
+args=()
+for a in "$@"; do
+    if [ "${a}" = "--new-key" ]; then new_key_wanted=true; else args+=("${a}"); fi
+done
+set -- "${args[@]}"
 if [ -t 0 ]; then
     key="$(current_key)"
-    echo "MobyGames adds art for games LaunchBox doesn't have. It needs your free API key"
-    echo "(mobygames.com > sign in > your profile > API)."
-    if [ -n "${key}" ]; then
-        printf 'Key in use: ...%s. Type a new key, or press Enter to keep it: ' "${key: -4}"
+    need=false
+    if [ -z "${key}" ] || [ "${new_key_wanted}" = "true" ]; then
+        need=true
+        echo "MobyGames adds art for games LaunchBox doesn't have. It needs your free API key"
+        echo "(mobygames.com > sign in > your profile > API). It is asked for once and kept."
     else
-        printf 'Type your MobyGames API key, or press Enter to skip: '
-    fi
-    if read -r -t 30 new_key; then
-        new_key="$(printf '%s' "${new_key}" | tr -d '[:space:]')"
-        if [ -n "${new_key}" ]; then
-            if [[ "${new_key}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
-                [ -f "${CONF}" ] || SHEEPSHAVER_MOBY_CONF="${CONF}" python3 -c "import sys; sys.path.insert(0, '${ADDON_DIR}'); import mobygames; mobygames.write_default_conf()"
-                if grep -q '^[[:space:]]*api_key[[:space:]]*=' "${CONF}"; then
-                    sed -i "s|^[[:space:]]*api_key[[:space:]]*=.*|api_key=${new_key}|" "${CONF}"
-                else
-                    echo "api_key=${new_key}" >> "${CONF}"
-                fi
-                echo "Saved to ${CONF}."
-            else
-                echo "That doesn't look like an API key; not saved."
-            fi
+        python3 "${ADDON_DIR}/mobygames.py" check-key "${key}"
+        if [ $? -eq 3 ]; then
+            need=true
+            echo "MobyGames says your saved API key (...${key: -4}) is invalid. Enter a new one."
+        else
+            echo "Using your saved MobyGames API key (...${key: -4})."
         fi
-    else
-        echo
+    fi
+    if [ "${need}" = "true" ]; then
+        for try in 1 2 3; do
+            ask_key; [ $? -eq 2 ] || break
+        done
     fi
     echo
 fi

@@ -434,7 +434,23 @@ def rename(old, new):
     save_gamelist(tree)
 
 
+def check_key(key):
+    """0: MobyGames accepts the key, 3: it refuses it, 4: MobyGames can't be reached."""
+    url = "%s/platforms?%s" % (API, urllib.parse.urlencode({"api_key": key}))
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            r.read()
+        return 0
+    except urllib.error.HTTPError as e:
+        return 3 if e.code in (401, 403) else (0 if e.code == 429 else 4)
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return 4
+
+
 def main(argv):
+    if len(argv) >= 3 and argv[1] == "check-key":
+        return check_key(argv[2])
     if len(argv) < 2 or argv[1] not in ("scrape", "rename"):
         print(__doc__)
         return 2
