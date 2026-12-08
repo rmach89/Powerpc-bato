@@ -119,6 +119,48 @@ index 3c116e6..2a43689 100644
  				break;
  			}
  		}
+diff --git a/BasiliskII/src/audio.cpp b/BasiliskII/src/audio.cpp
+index f3543fc..a394ebd 100644
+--- a/BasiliskII/src/audio.cpp
++++ b/BasiliskII/src/audio.cpp
+@@ -449,8 +449,10 @@ adat_error:	printf("FATAL: audio component data block initialization error\n");
+ 		// Sound component functions (not delegated)
+ 		case kSoundComponentInitOutputDeviceSelect:
+ 			D(bug(" InitOutputDevice\n"));
+-			if (!audio_open)
++			if (!audio_open) {
++				fprintf(stderr, "Power Mac sound: InitOutputDevice while the host audio is closed\n");
+ 				return noHardwareErr;
++			}
+ 			if (AudioStatus.mixer)
+ 				return noErr;
+ 
+@@ -490,11 +492,21 @@ adat_error:	printf("FATAL: audio component data block initialization error\n");
+ 			AudioStatus.num_sources--;
+ 			goto delegate;
+ 
+-		case kSoundComponentGetInfoSelect:
+-			return AudioGetInfo(ReadMacInt32(p), ReadMacInt32(p + 4), ReadMacInt32(p + 8));
++		case kSoundComponentGetInfoSelect: {
++			uint32 sel = ReadMacInt32(p + 4);
++			int32 err = AudioGetInfo(ReadMacInt32(p), sel, ReadMacInt32(p + 8));
++			if (err)	// Batocera: say which sound request failed
++				fprintf(stderr, "Power Mac sound: GetInfo '%c%c%c%c' -> %d\n", sel >> 24, (sel >> 16) & 0xff, (sel >> 8) & 0xff, sel & 0xff, (int)err);
++			return err;
++		}
+ 
+-		case kSoundComponentSetInfoSelect:
+-			return AudioSetInfo(ReadMacInt32(p), ReadMacInt32(p + 4), ReadMacInt32(p + 8));
++		case kSoundComponentSetInfoSelect: {
++			uint32 info = ReadMacInt32(p), sel = ReadMacInt32(p + 4);
++			int32 err = AudioSetInfo(info, sel, ReadMacInt32(p + 8));
++			if (err)
++				fprintf(stderr, "Power Mac sound: SetInfo '%c%c%c%c' %08x -> %d\n", sel >> 24, (sel >> 16) & 0xff, (sel >> 8) & 0xff, sel & 0xff, info, (int)err);
++			return err;
++		}
+ 
+ 		case kSoundComponentStartSourceSelect:
+ 			D(bug(" StartSource count %d\n", ReadMacInt16(p + 4)));
 diff --git a/SheepShaver/src/Unix/main_unix.cpp b/SheepShaver/src/Unix/main_unix.cpp
 index ec185d4..60a4ae9 100644
 --- a/SheepShaver/src/Unix/main_unix.cpp
