@@ -8,8 +8,8 @@
 #   3. IGDB, Mac releases                       (free Twitch app id + secret)
 #   4. Macintosh Garden                         (no key)
 #   5. SteamGridDB: covers, logos, backgrounds  (free API key)
-#   6. LaunchBox, other platforms (Windows...)
-#   7. IGDB, other platforms
+#   6. LaunchBox, other platforms (Windows...)  - only if you say yes
+#   7. IGDB, other platforms                     - only if you say yes
 # A source that needs a key asks for it once (when run in a window) and keeps
 # it; one left without a key is skipped. Games that already have box art are
 # skipped; --force redoes them, --new-key asks for every key again.
@@ -149,11 +149,42 @@ if has_sgdb; then
 else
     echo; echo "(5. SteamGridDB skipped: no API key)"
 fi
-echo; echo "== 6. LaunchBox (other platforms, for games still without art) =="
-python3 "${ADDON_DIR}/launchbox.py" scrape --other-only "$@"
-if has_igdb; then
-    echo; echo "== 7. IGDB (other platforms) =="
-    python3 "${ADDON_DIR}/artsources.py" igdb --other-only "$@"
+# 6-7: art from another platform's release is only used when you say so,
+# game by game list shown first; never in the automatic background scrape
+missing="$(SHEEPSHAVER_ADDON="${ADDON_DIR}" python3 - "$@" <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["SHEEPSHAVER_ADDON"])
+import mobygames as mg
+names = [os.path.basename(a) for a in sys.argv[1:] if not a.startswith("--")]
+files = names or sorted(f for f in os.listdir(mg.ROMS) if f.lower().endswith(".sheep")
+                        and f.lower() not in mg.SKIP and not f.startswith("."))
+tree = mg.load_gamelist()
+for f in files:
+    node = mg.entry_for(tree, f, create=False)
+    if node is None or not node.findtext("thumbnail"):
+        print(f)
+PY
+)"
+if [ -n "${missing}" ]; then
+    echo
+    mapfile -t only < <(printf '%s\n' "${missing}")
+    echo "No Mac box art was found for:"
+    printf '  %s\n' "${only[@]}"
+    use_other=false
+    if [ -t 0 ]; then
+        printf 'Use art from these games'"'"' releases for other systems (Windows, Linux, DOS)? [y/N] '
+        if read -r -t 30 answer && [[ "${answer}" =~ ^[Yy] ]]; then use_other=true; else echo; fi
+    else
+        echo "(Art from other systems is only used when you run F1 > Power Mac Scraper and say yes.)"
+    fi
+    if [ "${use_other}" = "true" ]; then
+        echo; echo "== 6. LaunchBox (other systems) =="
+        python3 "${ADDON_DIR}/launchbox.py" scrape --other-only "${only[@]}" $(printf '%s\n' "$@" | grep -x -- --force)
+        if has_igdb; then
+            echo; echo "== 7. IGDB (other systems) =="
+            python3 "${ADDON_DIR}/artsources.py" igdb --other-only "${only[@]}" $(printf '%s\n' "$@" | grep -x -- --force)
+        fi
+    fi
 fi
 
 curl -s -m 10 http://127.0.0.1:1234/reloadgames >/dev/null 2>&1

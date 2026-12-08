@@ -54,15 +54,15 @@ Pick a game in **Power Macintosh**. Mac OS boots, **opens the game by itself**, 
 
 ## Art
 
-**F1 > Power Mac Scraper** (and every newly added game, automatically) tries Mac art first, from every source, then other platforms' art for games still without any:
+**F1 > Power Mac Scraper** (and every newly added game, automatically) tries Mac art from every source. Art from another system's release (steps 6 and 7) is only used when you run the scraper yourself and answer yes; it lists the games first:
 
 1. **LaunchBox Games Database**, Mac list (free, no account)
 2. **MobyGames**, Mac releases (free API key)
 3. **IGDB**, Mac releases (free Twitch app: Client ID + Client Secret from dev.twitch.tv)
 4. **Macintosh Garden** (no key)
 5. **SteamGridDB**: covers for games still without one, and logos and backgrounds (free API key)
-6. **LaunchBox**, other platforms (Windows, Linux, DOS)
-7. **IGDB**, other platforms
+6. **LaunchBox**, other platforms (Windows, Linux, DOS), if you say yes
+7. **IGDB**, other platforms, if you say yes
 
 Sources that need a key ask for it once when the scraper runs in its window, check it, and keep it (asked again only if the service rejects it; `scrape --new-key` to change them). A source without a key is skipped. Each game gets its front cover, a 3D box, back cover, screenshot, background, logo and details where the source has them.
 
