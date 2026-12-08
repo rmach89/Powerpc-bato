@@ -144,6 +144,11 @@ def clean_title(name):
     name = re.sub(r"[_\.]+", " ", name)
     name = re.sub(r"\b(v|ver|version)\s*\d[\d\.]*\b", " ", name, flags=re.I)
     name = re.sub(r"\b(cd|disc|disk)\s*\d+\b", " ", name, flags=re.I)
+    # download-style names: "nanosaur-1x", "bugdom-1-2-3", "oni-mac" (a real
+    # sequel number, "Marathon 2", has no hyphen and is kept)
+    name = re.sub(r"(-\d+x?)+\s*$", " ", name, flags=re.I)
+    name = re.sub(r"-(osx|os9|mac|ppc|carbon|classic|install(er)?)\s*$", " ", name, flags=re.I)
+    name = name.replace("-", " ")
     return re.sub(r"\s+", " ", name).strip()
 
 
