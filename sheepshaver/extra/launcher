@@ -468,6 +468,40 @@ fi
 
 echo "Sound: SDL_AUDIODRIVER=${SDL_AUDIODRIVER:-SDL default} PULSE_SERVER=${PULSE_SERVER:-none} XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR}"
 export SHEEPSHAVER_EXIT_APP="${exit_app}"
+
+# Game mode: playing a game shows its box art while Mac OS starts and shuts
+# down, and only the game itself in between (SheepShaver hides the rest)
+unset SHEEPSHAVER_VEIL SHEEPSHAVER_SPLASH
+if [ "${mode}" = "play" ] && [ -n "${exit_app}" ] && [ "$(conf_get sheepshaver_game_mode 1)" = "1" ]; then
+    export SHEEPSHAVER_VEIL=1
+    splash="/tmp/sheepshaver-splash.bmp"
+    if SHEEPSHAVER_ROMS="${ROMS_DIR}" python3 - "$(basename "${rom}")" "${splash}" <<'PY' 2>/dev/null
+import os, sys
+sys.path.insert(0, "/userdata/system/add-ons/sheepshaver")
+import mobygames as mg
+from PIL import Image
+node = mg.entry_for(mg.load_gamelist(), sys.argv[1], create=False)
+path = None
+if node is not None:
+    for tag in ("boxart", "image", "thumbnail"):
+        rel = (node.findtext(tag) or "").strip()
+        if rel:
+            path = os.path.join(mg.ROMS, rel[2:] if rel.startswith("./") else rel)
+            if os.path.exists(path):
+                break
+            path = None
+if not path:
+    sys.exit(1)
+img = Image.open(path).convert("RGBA")
+img.thumbnail((900, 900))
+bg = Image.new("RGB", img.size, (0, 0, 0))
+bg.paste(img, (0, 0), img)
+bg.save(sys.argv[2], "BMP")
+PY
+    then
+        export SHEEPSHAVER_SPLASH="${splash}"
+    fi
+fi
 command -v unclutter-remote >/dev/null 2>&1 && unclutter-remote -s
 
 cd "${ADDON_DIR}" || exit 1
