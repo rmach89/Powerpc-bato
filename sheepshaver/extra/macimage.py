@@ -533,6 +533,29 @@ def extract_rom(src, dst):
     raise ImageError("the ROM on this disc is too new for SheepShaver: %s. %s" % ("; ".join(rejected), ROM_ADVICE))
 
 
+def extract_roms(src, out_dir):
+    """Write every ROM-looking file on a Mac CD/disk into out_dir; print their paths."""
+    os.makedirs(out_dir, exist_ok=True)
+    written = []
+    with open(src, "rb") as f:
+        if is_udif(f):
+            raise ImageError("convert the .dmg first")
+        for cat in catalogs(f):
+            for e in cat.files:
+                if (e.name in ROM_NAMES or "rom" in e.name.lower()) and e.size > 1024 * 1024:
+                    try:
+                        data = e.data.read_all()
+                    except ImageError:
+                        continue
+                    if decode_rom(data) is None:
+                        continue
+                    dest = os.path.join(out_dir, "rom-%d" % (len(written) + 1))
+                    with open(dest, "wb") as out:
+                        out.write(data)
+                    written.append((dest, cat.path_of(e)))
+    return written
+
+
 def has_system(path):
     with open(path, "rb") as f:
         for cat in catalogs(f):
@@ -1111,6 +1134,9 @@ def main(argv):
         elif cmd == "extract-rom":
             path, kind = extract_rom(args[0], args[1])
             print("%s (%s)" % (path, kind))
+        elif cmd == "extract-roms":
+            for dest, where in extract_roms(args[0], args[1]):
+                print("%s\t%s" % (dest, where))
         elif cmd == "check-rom":
             ok, kind = check_rom(args[0])
             print(kind)

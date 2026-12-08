@@ -380,7 +380,8 @@ status=${PIPESTATUS[0]}
 
 # SheepShaver can't patch this ROM version: say so on screen, not just in the log
 if grep -q "Unsupported ROM type" "${SAVES_DIR}/.last-run.log" 2>/dev/null; then
-    rm -f "${SAVES_DIR}"/.rom-ok-*
+    rm -f "${SAVES_DIR}"/.rom-ok-* "${mac_rom}.works"
+    mv -f "${mac_rom}" "${mac_rom}.unsupported-$(date +%s)"   # next start tries the ROMs on the other CDs
     notify "Power Mac: this Mac OS ROM is a newer version SheepShaver can't use. Use the \"Mac OS ROM\" from a Mac OS 8.6 CD, the Mac OS 8.6 Update or Apple's Mac OS ROM Update 1.0 (rename it \"Mac OS ROM\", put it in /userdata/bios/sheepshaver). Your 9.0.4 CD still installs with it."
 fi
 
