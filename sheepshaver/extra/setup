@@ -184,7 +184,7 @@ else
     if [ -z "$(find "${BIOS_DIR}" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.toast' -o -iname '*.cdr' \) | head -n1)" ]; then
         say "The Mac OS ROM is ready, but there is no install CD image to boot. Add one to ${BIOS_DIR}."
     else
-        say "Ready to install. Open F1 > Applications > Power Mac Setup, then in Mac OS:"
+        say "Ready to install. Open F1 > Applications > SheepShaver, then in Mac OS:"
         say "  1. Mac OS says the disk is unreadable: click Initialize, choose Mac OS Extended,"
         say "     name it Macintosh HD and click Initialize."
         say "  2. Open the CD, run \"Mac OS Install\" and choose Macintosh HD."

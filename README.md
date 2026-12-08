@@ -23,7 +23,7 @@ To uninstall, use **F1 > Applications > Uninstall Power Mac**, or run `bash /use
 
 You need your own Mac OS 9 install CD image, version 9.0.4 or earlier (`.iso`, `.toast`, `.cdr`, `.img` or `.dmg`).
 1. Put it in `/userdata/bios/sheepshaver/`.
-2. Open **F1 > Applications > Power Mac Setup**. The add-on copies the Mac OS ROM out of the CD, creates an empty 8 GB hard disk, and boots the CD.
+2. Open **F1 > Applications > SheepShaver**. The add-on copies the Mac OS ROM out of the CD, creates an empty 8 GB hard disk, and boots the CD.
 3. Mac OS says the new disk is unreadable: click **Initialize**, choose **Mac OS Extended**, name it Macintosh HD.
 4. Run **Mac OS Install**, pick Macintosh HD, click **Options** and untick **Update Apple Hard Disk Drivers**, then **Start**. When it finishes, choose **Special > Shut Down**.
 
@@ -54,12 +54,12 @@ Pick a game in **Power Macintosh**. Mac OS boots, **opens the game by itself**, 
 
 ## Art
 
-- **LaunchBox Games Database** (free, no account, used by default): newly added games get their art automatically. **F1 > Power Mac Scraper (LaunchBox)** scrapes everything. Each game gets:
+- **LaunchBox Games Database** (free, no account, used by default): newly added games get their art automatically. **F1 > Power Mac Scraper** scrapes everything. Each game gets:
   - front, back and disc scans
   - screenshots, a clear logo, description, date, developer, publisher, genre and rating
   - a **3D box** rendered from the front, spine and back scans. When a game has no spine scan, the spine is made from the cover.
   It downloads LaunchBox's public database once a month and keeps only the Mac games from it. If it picks the wrong game, add `launchbox <id>` to the game's `.sheep` file; the id is the number in the game's gamesdb.launchbox-app.com address.
-- **MobyGames** (optional, needs your own API key): **F1 > Power Mac Scraper (MobyGames)**.
+- **MobyGames** (optional, needs your own API key): put it in `/userdata/system/configs/sheepshaver/mobygames.conf` and **F1 > Power Mac Scraper** also checks MobyGames for games LaunchBox doesn't have.
 - **ES's built-in scrapers:** ScreenScraper has little classic Mac art. TheGamesDB (Batocera's Mac OS platform) is worth a try.
 - System logos for themes that use `art/logos/<system>.png`, such as Carbon, are linked in automatically.
 

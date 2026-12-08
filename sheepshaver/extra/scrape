@@ -1,0 +1,18 @@
+#!/bin/bash
+# Power Mac Scraper: box art, 3D boxes and game info for Power Macintosh games.
+# LaunchBox Games Database first (free, no account); then MobyGames fills in
+# games LaunchBox doesn't know, if you have put a MobyGames API key in
+# /userdata/system/configs/sheepshaver/mobygames.conf. Games that already
+# have art are skipped; pass --force to redo them.
+ADDON_DIR="/userdata/system/add-ons/sheepshaver"
+CONF="/userdata/system/configs/sheepshaver/mobygames.conf"
+
+echo "== LaunchBox Games Database =="
+python3 "${ADDON_DIR}/launchbox.py" scrape "$@"
+echo
+if grep -qE '^[[:space:]]*api_key[[:space:]]*=[[:space:]]*[^[:space:]]' "${CONF}" 2>/dev/null; then
+    echo "== MobyGames (for games LaunchBox didn't have) =="
+    python3 "${ADDON_DIR}/mobygames.py" scrape "$@"
+else
+    echo "(MobyGames skipped: no API key in ${CONF})"
+fi

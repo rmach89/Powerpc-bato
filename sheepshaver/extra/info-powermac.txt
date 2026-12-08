@@ -19,7 +19,7 @@ A .sheep file is plain text. You can edit it:
   mobygames 1234                                    MobyGames game id (for that scraper)
 
 Box art: new games get their covers and a 3D box from the free LaunchBox Games
-Database automatically. To scrape everything: F1 > Power Mac Scraper (LaunchBox).
+Database automatically. To scrape everything: F1 > Power Mac Scraper.
 
 Controller: left stick = mouse, A = click, D-pad = arrow keys, B = Return.
 Hotkey+Select = shut Mac OS down and go back to ES. Hotkey+Start or Alt+F4 = quit at once.

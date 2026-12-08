@@ -28,7 +28,7 @@ MOBY_CONF="/userdata/system/configs/sheepshaver/mobygames.conf"
 SRC="${SHEEPSHAVER_SRC:-}"
 WORK_DIR="/userdata/system/.sheepshaver-install-tmp"
 STEP=0
-STEPS=30
+STEPS=29
 
 fail() {
     echo "ERROR: $1"
@@ -94,21 +94,26 @@ main() {
     rm -rf "${WORK_DIR}"
     rm -rf "${ADDON_DIR}/rootfs" "${ADDON_DIR}/art"
 
-    for f in launcher setup quit macimage.py mobygames.py launchbox.py box3d.py COPYING; do
+    for f in launcher setup quit scrape macimage.py mobygames.py launchbox.py box3d.py COPYING; do
         fetch "sheepshaver/extra/${f}" "${ADDON_DIR}/${f}"
     done
     fetch uninstall.sh "${ADDON_DIR}/uninstall.sh"
-    chmod +x "${ADDON_DIR}/launcher" "${ADDON_DIR}/setup" "${ADDON_DIR}/quit" "${ADDON_DIR}/uninstall.sh"
+    chmod +x "${ADDON_DIR}/launcher" "${ADDON_DIR}/setup" "${ADDON_DIR}/quit" "${ADDON_DIR}/scrape" "${ADDON_DIR}/uninstall.sh"
     rm -f "${ADDON_DIR}/blank-system-8g.bin.gz" "${ADDON_DIR}/blank-system-8g.bin.xz" "${ADDON_DIR}/blank-hfsplus-4g.bin.xz" "${ADDON_DIR}/blank-system-4g.bin.xz" "${ADDON_DIR}/blank-game-1g.bin.xz" "${ADDON_DIR}/sheepshaver-logo.png"
     for f in logo-powermac.png logo-powermacinstall.png icon-powermac.png icon-sheepshaver.png icon-uninstall.png; do
         fetch "sheepshaver/extra/art/${f}" "${ADDON_DIR}/art/${f}"
+    done
+
+    # Menu entries from older versions (now part of SheepShaver / Power Mac Scraper)
+    for f in PowerMac-Setup PowerMac-LaunchBox; do
+        [ -L "/usr/share/applications/${f}.desktop" ] && rm -f "/usr/share/applications/${f}.desktop"
     done
 
     # Files the service links into the system at every boot
     for sys in powermac powermacinstall; do
         fetch sheepshaver/extra/powermac.keys "${ADDON_DIR}/rootfs/usr/share/evmapy/${sys}.keys"
     done
-    for f in PowerMac-Setup SheepShaver PowerMac-LaunchBox PowerMac-Scraper PowerMac-Uninstall; do
+    for f in SheepShaver PowerMac-Scraper PowerMac-Uninstall; do
         fetch "sheepshaver/extra/desktop/${f}.desktop" "${ADDON_DIR}/rootfs/usr/share/applications/${f}.desktop"
     done
 
@@ -139,7 +144,7 @@ main() {
 Power Mac (SheepShaver) needs your own copy of Mac OS 9 (9.0.4 or earlier).
 
 Put your Mac OS 9 install CD image here (.iso .toast .cdr .img or .dmg) and
-open F1 > Applications > Power Mac Setup. It converts a .dmg, copies the
+open F1 > Applications > SheepShaver. It converts a .dmg, copies the
 "Mac OS ROM" file out of the CD, creates a formatted 8 GB "Macintosh HD"
 (/userdata/saves/powermac/System.dsk) and boots the CD: run "Mac OS Install",
 pick Macintosh HD, click Start, then Special > Shut Down when it is done.
@@ -180,7 +185,7 @@ EOF
         "${ADDON_DIR}/setup" ${os_image:+"${os_image}"} || echo "Mac OS setup did not finish; see above. Run ${ADDON_DIR}/setup again any time."
     elif [ ! -f "${SAVES_DIR}/System.dsk" ]; then
         echo "Next: put your Mac OS 9 install CD image in ${BIOS_DIR}"
-        echo "and open F1 > Applications > Power Mac Setup."
+        echo "and open F1 > Applications > SheepShaver."
     fi
     echo "Then drop games into ${INSTALL_DIR} (see info.txt there)."
     killall -9 emulationstation 2>/dev/null

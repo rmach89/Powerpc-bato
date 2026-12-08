@@ -3,7 +3,7 @@ POWER MACINTOSH INSTALL - drop games here
 
 1. Once only: set up Mac OS. Put your own Mac OS 9 install CD image (9.0.4 or
    earlier) in /userdata/bios/sheepshaver and run
-   F1 > Applications > Power Mac Setup.
+   F1 > Applications > SheepShaver.
 
 2. Copy a game into this folder, refresh the game list, and pick it in
    "Power Macintosh Install":
