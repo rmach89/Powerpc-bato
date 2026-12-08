@@ -68,7 +68,7 @@ def http(url, data=None, headers=None, timeout=30):
     h = {"User-Agent": mg.USER_AGENT}
     h.update(headers or {})
     req = urllib.request.Request(url, data=data, headers=h)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with mg.urlopen(req, timeout=timeout) as r:
         return r.read()
 
 

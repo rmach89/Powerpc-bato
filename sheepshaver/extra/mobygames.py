@@ -120,6 +120,76 @@ class Moby:
         return data
 
 
+# Some sites (Macintosh Garden) don't send the intermediate certificate of
+# their HTTPS chain, so Python can't verify them though browsers can. Like a
+# browser, fetch that certificate from the address in the site's own
+# certificate (Authority Information Access) and verify the whole chain
+# against the system's trusted roots as usual. Verification stays on.
+_contexts = {}
+
+
+def _aia_issuer_url(der):
+    """The 'CA Issuers' URL in a DER certificate's AIA extension."""
+    oid = bytes.fromhex("06082b06010505073002")          # 1.3.6.1.5.5.7.48.2
+    i = der.find(oid)
+    if i < 0:
+        return None
+    j = der.find(b"\x86", i + len(oid))                    # [6] uniformResourceIdentifier
+    if j < 0 or j > i + len(oid) + 4:
+        return None
+    n = der[j + 1]
+    return der[j + 2:j + 2 + n].decode("ascii", "replace")
+
+
+def _context_with_issuer(host, port=443):
+    import ssl
+    if (host, port) in _contexts:
+        return _contexts[(host, port)]
+    pem = ssl.get_server_certificate((host, port), timeout=30)   # read only, to find its issuer
+    url = _aia_issuer_url(ssl.PEM_cert_to_DER_cert(pem))
+    if not url:
+        return None
+    cache = os.path.join(os.path.dirname(CONF), "certs",
+                         re.sub(r"[^A-Za-z0-9.]+", "_", url.split("//", 1)[-1]))
+    try:
+        with open(cache, "rb") as f:
+            issuer = f.read()
+    except OSError:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}),
+                                    timeout=30) as r:
+            issuer = r.read()
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        with open(cache, "wb") as f:
+            f.write(issuer)
+    ctx = ssl.create_default_context()
+    # The fetched certificate only fills the gap in the chain: it must not be
+    # trusted on its own, so the chain still has to end at a trusted root
+    if hasattr(ssl, "VERIFY_X509_PARTIAL_CHAIN"):
+        ctx.verify_flags &= ~ssl.VERIFY_X509_PARTIAL_CHAIN
+    if issuer.lstrip().startswith(b"-----BEGIN"):
+        ctx.load_verify_locations(cadata=issuer.decode("ascii", "replace"))
+    else:
+        ctx.load_verify_locations(cadata=issuer)            # DER
+    _contexts[(host, port)] = ctx
+    return ctx
+
+
+def urlopen(req, timeout=60):
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.URLError as e:
+        if "CERTIFICATE_VERIFY_FAILED" not in str(e):
+            raise
+        u = urllib.parse.urlparse(req.full_url)
+        try:
+            ctx = _context_with_issuer(u.hostname, u.port or 443)
+        except (OSError, ValueError, urllib.error.URLError):
+            ctx = None
+        if ctx is None:
+            raise
+        return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+
+
 def download(url, dest):
     if not url:
         return None
@@ -128,7 +198,7 @@ def download(url, dest):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     tmp = dest + ".part"
     try:
-        with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
+        with urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
             f.write(r.read())
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         print("  could not download %s: %s" % (url, e))
