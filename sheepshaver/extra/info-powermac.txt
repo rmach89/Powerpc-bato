@@ -22,7 +22,7 @@ Box art: new games get their covers and a 3D box from the free LaunchBox Games
 Database automatically. To scrape everything: F1 > Power Mac Scraper (LaunchBox).
 
 Controller: left stick = mouse, A = click, D-pad = arrow keys, B = Return.
-Hotkey+Select = shut Mac OS down and go back to ES. Hotkey+Start = quit at once.
+Hotkey+Select = shut Mac OS down and go back to ES. Hotkey+Start or Alt+F4 = quit at once.
 
 Saves: everything a game changes is in /userdata/saves/powermac
 (System.dsk = Macintosh HD, games/ = game disks, shared/ = the Mac's "Unix" disk).

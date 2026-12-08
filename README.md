@@ -23,8 +23,9 @@ To uninstall, use **F1 > Applications > Uninstall Power Mac**, or run `bash /use
 
 You need your own Mac OS 9 install CD image, version 9.0.4 or earlier (`.iso`, `.toast`, `.cdr`, `.img` or `.dmg`).
 1. Put it in `/userdata/bios/sheepshaver/`.
-2. Open **F1 > Applications > Power Mac Setup**. The add-on copies the Mac OS ROM out of the CD, creates a formatted 8 GB Macintosh HD, and boots the CD.
-3. Run **Mac OS Install**, pick Macintosh HD and click **Start**. When it finishes, choose **Special > Shut Down**.
+2. Open **F1 > Applications > Power Mac Setup**. The add-on copies the Mac OS ROM out of the CD, creates an empty 8 GB hard disk, and boots the CD.
+3. Mac OS says the new disk is unreadable: click **Initialize**, choose **Mac OS Extended**, name it Macintosh HD.
+4. Run **Mac OS Install**, pick Macintosh HD, click **Options** and untick **Update Apple Hard Disk Drivers**, then **Start**. When it finishes, choose **Special > Shut Down**.
 
 ## 2. Add games
 
@@ -47,7 +48,7 @@ Pick a game in **Power Macintosh**. Mac OS boots, **opens the game by itself**, 
 **Controller:**
 - Left stick = mouse, A = click, D-pad and right stick = arrow keys, B = Return, X = Space, Y = Cmd+period, Start = Esc, Select = Tab.
 - L1/R1/L2/R2 = Cmd/Option/Ctrl/Shift.
-- **Hotkey+Select** shuts Mac OS down cleanly (and closes SheepShaver anyway after 20 s if Mac OS doesn't respond). **Hotkey+Start** quits at once, even when Mac OS is stuck.
+- **Hotkey+Select** shuts Mac OS down cleanly (and closes SheepShaver anyway after 20 s if Mac OS doesn't respond). **Hotkey+Start** and **Alt+F4** quit at once, even when Mac OS is stuck. Ctrl+Esc on a keyboard works too.
 
 **Settings** (per system or per game in ES) include RAM, Mac screen resolution, integer scaling, "return to ES when the game quits", JIT, sound, **sound buffer** (Large is the default and steadiest), **audio driver** (Auto tries PulseAudio, then PipeWire, then ALSA), idle wait and boot from CD.
 

@@ -8,14 +8,13 @@
 #
 # It copies or downloads the image into /userdata/bios/sheepshaver, converts a
 # .dmg to a plain image, copies the "Mac OS ROM" file out of it, and creates a
-# blank, ready-formatted 8 GB "Macintosh HD" (/userdata/saves/powermac/System.dsk). Then
+# empty 8 GB hard disk (/userdata/saves/powermac/System.dsk) for Mac OS to format. Then
 # F1 > Applications > SheepShaver Setup boots the CD so Mac OS can be
 # installed on it. Nothing is downloaded unless you give a link.
 
 ADDON_DIR="/userdata/system/add-ons/sheepshaver"
 BIOS_DIR="/userdata/bios/sheepshaver"
 MACIMAGE="${ADDON_DIR}/macimage.py"
-BLANK="${ADDON_DIR}/blank-system-8g.bin.gz"
 SAVES_DIR="/userdata/saves/powermac"
 SYSTEM_DISK="${SAVES_DIR}/System.dsk"
 
@@ -166,12 +165,17 @@ if [ ! -f "${SYSTEM_DISK}" ]; then
     done
 fi
 system_disk="${SYSTEM_DISK}"
+# An empty disk that Mac OS formats itself. (Earlier versions wrote a disk
+# formatted on Linux; Mac OS installs on that but can't start up from it, so
+# an unused one is replaced.)
+if [ -f "${system_disk}" ] && [ "$(macimage volume-format "${system_disk}" 2>/dev/null)" = "hfsplus-bare" ] \
+   && ! macimage has-system "${system_disk}"; then
+    say "Replacing the empty Macintosh HD with one Mac OS can start up from..."
+    rm -f "${system_disk}"
+fi
 if [ ! -f "${system_disk}" ]; then
-    say "Creating a blank 8 GB Mac disk (Macintosh HD)..."
-    macimage blank "${BLANK}" "${system_disk}" "Macintosh HD" || {
-        say "Could not write a formatted disk; creating an empty one (Mac OS will ask to initialize it)."
-        truncate -s 8G "${system_disk}"
-    }
+    say "Creating an empty 8 GB Mac hard disk..."
+    truncate -s 8G "${system_disk}" || fail "Could not create ${system_disk}."
 fi
 
 if macimage has-system "${system_disk}"; then
@@ -181,8 +185,11 @@ else
         say "The Mac OS ROM is ready, but there is no install CD image to boot. Add one to ${BIOS_DIR}."
     else
         say "Ready to install. Open F1 > Applications > Power Mac Setup, then in Mac OS:"
-        say "  open the CD, run \"Mac OS Install\", choose \"Macintosh HD\" and click Start."
-        say "When it finishes, choose Special > Shut Down."
+        say "  1. Mac OS says the disk is unreadable: click Initialize, choose Mac OS Extended,"
+        say "     name it Macintosh HD and click Initialize."
+        say "  2. Open the CD, run \"Mac OS Install\" and choose Macintosh HD."
+        say "  3. Click Options and untick \"Update Apple Hard Disk Drivers\", then Start."
+        say "  4. When it finishes, choose Special > Shut Down."
     fi
 fi
 exit 0

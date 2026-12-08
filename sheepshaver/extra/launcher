@@ -278,6 +278,7 @@ if [ -n "${mac_rom}" ]; then
         fi
     fi
 fi
+[ -n "${mac_rom}" ] && echo "ROM type: $(macimage check-rom "${mac_rom}" 2>/dev/null | head -n1)"
 [ -n "${mac_rom}" ] || fail "No Mac OS ROM in ${BIOS_DIR}. Put your Mac OS 9 CD image (or its \"Mac OS ROM\" file) there and pick Mac OS 9 again."
 [ -f "${SYSTEM_DISK}" ] || fail "Mac OS is not set up yet. Put your Mac OS 9 CD image in ${BIOS_DIR} and run F1 > Applications > Power Mac Setup."
 
@@ -292,6 +293,10 @@ if [ "${cd_boot}" != "true" ] && macimage has-system "${SYSTEM_DISK}"; then
     # Make sure the Mac can start up from it: a blessed System Folder and boot
     # blocks (a disk made or copied by other tools may lack them, and then the
     # Mac shows a floppy with a question mark).
+    if [ "$(macimage volume-format "${SYSTEM_DISK}" 2>/dev/null)" = "hfsplus-bare" ]; then
+        echo "WARNING: System.dsk was formatted by an earlier version of this add-on, without the HFS wrapper older Mac ROMs need to start up."
+        notify "If Mac OS shows a floppy with a ? : delete ${SYSTEM_DISK}, run Power Mac Setup again and let Mac OS initialize the new disk."
+    fi
     if ! macimage boot-check "${SYSTEM_DISK}" >/dev/null 2>&1; then
         echo "Repairing the startup disk:"
         if ! macimage fix-boot "${SYSTEM_DISK}"; then

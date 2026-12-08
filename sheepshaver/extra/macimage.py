@@ -685,6 +685,9 @@ def boot_check(path, fix=False):
             return problems, notes
         cbase, kind = inner[0]
         cat = Catalog(f, cbase, kind)
+        if sig == b"H+":
+            notes.append("WARNING: Mac OS Extended without the HFS wrapper Mac OS itself adds; "
+                         "older Mac ROMs cannot start up from this")
         notes.append('volume "%s" (%s%s)' % (cat.volume_name, kind, ", HFS wrapper" if cbase != base else ""))
         sys_folder = None
         for cnid, folder in cat.folders.items():
@@ -754,6 +757,23 @@ def boot_check(path, fix=False):
                 problems.append("the disk has no boot blocks%s" % (
                     "" if boot else " (and the System file has no boot resource to copy them from)"))
     return problems, notes
+
+
+def volume_format(path):
+    """hfs, hfsplus-wrapped, hfsplus-bare (no HFS wrapper), hfsx or none: what
+    SheepShaver sees where it looks for the startup volume."""
+    with open(path, "rb") as f:
+        base = sheepshaver_volume_offset(f)
+        f.seek(base + 1024)
+        sig = f.read(2)
+        if sig == b"H+":
+            return "hfsplus-bare"
+        if sig == b"HX":
+            return "hfsx"
+        if sig == b"BD":
+            f.seek(base + 1024 + 124)
+            return "hfsplus-wrapped" if f.read(2) == b"H+" else "hfs"
+    return "none"
 
 
 def kind_of(path):
@@ -1305,6 +1325,8 @@ def main(argv):
             if not problems:
                 print("startup disk looks bootable")
             return 1 if problems else 0
+        elif cmd == "volume-format":
+            print(volume_format(args[0]))
         elif cmd == "volname":
             print(first_catalog(args[0]).volume_name)
         elif cmd == "apps":

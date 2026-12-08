@@ -19,6 +19,10 @@ if [ "${1:-}" = "clean" ]; then
     pkill -USR1 -f "^${BIN}"
     wait_gone 40
 fi
+# Closing the window twice makes SheepShaver quit at once (it saves its
+# settings); if it still runs 3 s later, it is killed.
+pkill -TERM -f "^${BIN}"
+sleep 0.3
 pkill -TERM -f "^${BIN}"
 wait_gone 6
 pkill -KILL -f "^${BIN}"
