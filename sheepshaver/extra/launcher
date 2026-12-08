@@ -398,7 +398,9 @@ if [ "${cd_boot}" != "true" ] && macimage has-system "${SYSTEM_DISK}"; then
     if [ -n "${autostart_image}" ]; then
         macimage autostart "${SYSTEM_DISK}" "${autostart_image}" "${autostart}" || { echo "WARNING: could not set the program to open."; exit_app=""; }
     else
-        macimage autostart "${SYSTEM_DISK}" - || echo "WARNING: could not reset the startup item."
+        # nothing to open: remove the startup item (an alias to the Finder makes
+        # Mac OS say "This file is used by the system software")
+        macimage autostart-remove "${SYSTEM_DISK}" || echo "WARNING: could not remove the startup item."
         exit_app=""
     fi
 fi
