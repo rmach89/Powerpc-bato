@@ -109,6 +109,163 @@ def adc_decompress(data, out_len):
     return bytes(out[:out_len])
 
 
+# ---------------------------------------------------------------- bzip2 without the bz2 module
+
+def _bunzip2_external(raw):
+    import shutil
+    import subprocess
+    for cmd in (["bzip2", "-dc"], ["bunzip2", "-c"], ["busybox", "bunzip2", "-c"]):
+        if shutil.which(cmd[0]):
+            try:
+                r = subprocess.run(cmd, input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
+                return r.stdout
+            except (OSError, subprocess.CalledProcessError):
+                continue
+    return None
+
+
+class _Bits:
+    def __init__(self, data):
+        self.data, self.pos = data, 0      # pos in bits
+
+    def get(self, n):
+        v = 0
+        for _ in range(n):
+            byte = self.data[self.pos >> 3]
+            v = (v << 1) | ((byte >> (7 - (self.pos & 7))) & 1)
+            self.pos += 1
+        return v
+
+
+def bunzip2_py(data):
+    """Plain-Python bzip2 decoder (slow; only used when nothing else is there)."""
+    out = bytearray()
+    b = _Bits(data)
+    while b.pos + 32 <= len(data) * 8:
+        if b.get(24) != 0x425A68:                 # "BZh"
+            break
+        level = b.get(8) - 0x30
+        maxlen = level * 100000
+        while True:
+            magic = b.get(48)
+            b.get(32)                              # CRC
+            if magic == 0x177245385090:            # end of stream
+                b.pos = (b.pos + 7) & ~7
+                break
+            if magic != 0x314159265359:
+                raise ImageError("bad bzip2 data")
+            if b.get(1):
+                raise ImageError("randomised bzip2 blocks are not supported")
+            orig = b.get(24)
+            used = []
+            groups = b.get(16)
+            for i in range(16):
+                if groups & (0x8000 >> i):
+                    bits = b.get(16)
+                    for j in range(16):
+                        if bits & (0x8000 >> j):
+                            used.append(i * 16 + j)
+            ntrees, nsel = b.get(3), b.get(15)
+            mtf = list(range(ntrees))
+            selectors = []
+            for _ in range(nsel):
+                j = 0
+                while b.get(1):
+                    j += 1
+                v = mtf.pop(j)
+                mtf.insert(0, v)
+                selectors.append(v)
+            nsym = len(used) + 2
+            tables = []
+            for _ in range(ntrees):
+                lengths, cur = [], b.get(5)
+                for _ in range(nsym):
+                    while b.get(1):
+                        cur += -1 if b.get(1) else 1
+                    lengths.append(cur)
+                # canonical Huffman: (length, code) -> symbol
+                codes, code = {}, 0
+                for ln in range(1, 21):
+                    for sym in range(nsym):
+                        if lengths[sym] == ln:
+                            codes[(ln, code)] = sym
+                            code += 1
+                    code <<= 1
+                tables.append((codes, min(lengths), max(lengths)))
+            # symbols
+            eob = nsym - 1
+            mtf_syms = list(range(len(used)))
+            tt, run, run_bit, gi, left = [], 0, 1, 0, 0
+            counts = [0] * 256
+            codes = minl = maxl = None
+            while True:
+                if left == 0:
+                    codes, minl, maxl = tables[selectors[gi]]
+                    gi += 1
+                    left = 50
+                left -= 1
+                ln, code = minl, b.get(minl)
+                while (ln, code) not in codes:
+                    ln += 1
+                    if ln > maxl:
+                        raise ImageError("bad bzip2 Huffman code")
+                    code = (code << 1) | b.get(1)
+                sym = codes[(ln, code)]
+                if sym <= 1:                       # RUNA / RUNB
+                    run += run_bit << sym
+                    run_bit <<= 1
+                    continue
+                if run:
+                    v = used[mtf_syms[0]]
+                    tt.extend([v] * run)
+                    counts[v] += run
+                    run, run_bit = 0, 1
+                if sym == eob:
+                    break
+                k = mtf_syms.pop(sym - 1)
+                mtf_syms.insert(0, k)
+                v = used[k]
+                tt.append(v)
+                counts[v] += 1
+            if len(tt) > maxlen:
+                raise ImageError("bad bzip2 block size")
+            # inverse BWT
+            starts, total = [0] * 256, 0
+            for i in range(256):
+                starts[i] = total
+                total += counts[i]
+            nxt = [0] * len(tt)
+            for i, c in enumerate(tt):
+                nxt[starts[c]] = i
+                starts[c] += 1
+            block = bytearray()
+            pos = nxt[orig] if tt else 0
+            for _ in range(len(tt)):
+                block.append(tt[pos])
+                pos = nxt[pos]
+            # undo the initial run-length encoding (4 equal bytes + count)
+            i, n, last, same = 0, len(block), -1, 0
+            while i < n:
+                c = block[i]
+                i += 1
+                if same == 4:
+                    out += bytes([last]) * c
+                    same = 0
+                    last = -1
+                    continue
+                out.append(c)
+                same = same + 1 if c == last else 1
+                last = c
+    return bytes(out)
+
+
+def bunzip2(raw):
+    if bz2 is not None:
+        return bz2.decompress(raw)
+    got = _bunzip2_external(raw)
+    return got if got is not None else bunzip2_py(raw)
+
+
 def convert_udif(src, dst):
     with open(src, "rb") as f:
         if not is_udif(f):
@@ -150,10 +307,7 @@ def convert_udif(src, dst):
                     elif kind == 0x80000005:
                         block = zlib.decompress(raw)
                     elif kind == 0x80000006:
-                        if bz2 is None:
-                            raise ImageError("this .dmg uses bzip2 compression, which this Python lacks; "
-                                             "use an .iso, .toast or zlib-compressed .dmg instead")
-                        block = bz2.decompress(raw)
+                        block = bunzip2(raw)
                     elif kind == 0x80000004:
                         block = adc_decompress(raw, length)
                     elif kind == 0x80000008:

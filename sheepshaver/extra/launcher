@@ -207,7 +207,10 @@ install)
         src="${INSTALL_DIR}/.converted/$(basename "${rom%.*}").toast"
         if [ ! -f "${src}" ]; then
             notify "Converting $(basename "${rom}")..."
-            macimage convert "${rom}" "${src}" || fail "Could not convert $(basename "${rom}")."
+            if ! conv_err="$(macimage convert "${rom}" "${src}" 2>&1)"; then
+                rm -f "${src}" "${src}.part"
+                fail "Could not convert $(basename "${rom}"): $(echo "${conv_err}" | tail -n1 | sed 's/^ERROR: //')"
+            fi
         fi
     fi
 
