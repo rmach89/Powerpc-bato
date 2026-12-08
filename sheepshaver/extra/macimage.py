@@ -1324,9 +1324,19 @@ def set_autostart(system_disk, image, app_path):
         finder = next((e for e in sys_cat.files if e.parent == sys_folder and e.name == "Finder"), None)
         if not finder:
             raise ImageError("Finder not found")
+        target = finder
         alias = alias_for(system_disk, sys_cat.path_of(finder))
     else:
+        target = first_catalog(image).find(app_path)
         alias = alias_for(image, app_path)
+    # The Finder opens an alias by its type: 'adrp' for a program, and the
+    # document's own type and creator for a document (an archive, say).
+    if target is not None and target.ftype == b"APPL":
+        alias_type, alias_creator = b"adrp", target.creator
+    elif target is not None:
+        alias_type, alias_creator = target.ftype, target.creator
+    else:
+        alias_type, alias_creator = b"adrp", b"MACS"
     rsrc = build_resource_fork(b"alis", 0, alias)
 
     w = HFSPlusWriter(system_disk)
@@ -1340,7 +1350,7 @@ def set_autostart(system_disk, image, app_path):
         body = bytearray(248)
         struct.pack_into(">hHII", body, 0, 2, 0x0002, 0, file_id)
         struct.pack_into(">IIIII", body, 12, now, now, now, now, 0)
-        body[48:52], body[52:56] = b"adrp", b"MACS"
+        body[48:52], body[52:56] = alias_type, alias_creator
         struct.pack_into(">H", body, 56, 0x8000)      # kIsAlias
         struct.pack_into(">QIIII", body, 168, len(rsrc), 0, 1, blk, 1)
         w.insert(cat_key(startup, AUTOSTART_NAME) + bytes(body))
@@ -1363,6 +1373,8 @@ def set_autostart(system_disk, image, app_path):
         if not count or len(rsrc) > count * w.bs:
             raise ImageError("autostart alias has no room")
         struct.pack_into(">Q", body, 168, len(rsrc))
+        body[48:52], body[52:56] = alias_type, alias_creator
+        struct.pack_into(">H", body, 56, 0x8000)      # kIsAlias, nothing else
         w.replace((startup, AUTOSTART_NAME), rec[:2 + klen] + bytes(body))
         w._write(w.base + start * w.bs, rsrc.ljust(count * w.bs, b"\0"))
 

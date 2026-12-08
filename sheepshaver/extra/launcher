@@ -269,6 +269,7 @@ install)
             session="archive"
             expander="$(macimage apps "${SYSTEM_DISK}" 2>/dev/null | grep -i -m1 ':stuffit expander[^:]*$')"
             if added="$(macimage add-file "${SYSTEM_DISK}" "${rom}")" && [ -n "${added}" ]; then
+                echo "Archive copied to ${added}"
                 archive_path="${added%%$'\t'*}"
                 archive_type="${added##*$'\t'}"
                 autostart="${archive_path}"
@@ -470,6 +471,7 @@ if [ -n "${session}" ]; then
         reload_es
     else
         echo "No new game found on Macintosh HD; ${game_name} stays in Power Macintosh Install."
+        notify "No new game appeared on Macintosh HD, so ${game_name} wasn't added. It is still in Power Macintosh Install to try again."
     fi
 fi
 
