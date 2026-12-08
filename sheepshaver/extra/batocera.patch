@@ -1,3 +1,18 @@
+diff --git a/BasiliskII/src/SDL/audio_sdl.cpp b/BasiliskII/src/SDL/audio_sdl.cpp
+index d5ba682..dadd424 100644
+--- a/BasiliskII/src/SDL/audio_sdl.cpp
++++ b/BasiliskII/src/SDL/audio_sdl.cpp
+@@ -238,7 +238,9 @@ static void stream_func(void *arg, uint8 *stream, int stream_len)
+ 
+ 		// Get size of audio data
+ 		uint32 apple_stream_info = ReadMacInt32(audio_data + adatStreamInfo);
+-		if (apple_stream_info && !main_mute && !speaker_mute) {
++		// Batocera: Mac OS's own mute is ignored (a fresh Mac OS install can start
++		// muted); Batocera's volume and mute control the sound
++		if (apple_stream_info && (getenv("SHEEPSHAVER_KEEP_MAC_MUTE") ? !main_mute && !speaker_mute : true)) {
+ 			int work_size = ReadMacInt32(apple_stream_info + scd_sampleCount) * (AudioStatus.sample_size >> 3) * AudioStatus.channels;
+ 			D(bug("stream: work_size %d\n", work_size));
+ 			if (work_size > stream_len)
 diff --git a/BasiliskII/src/SDL/video_sdl2.cpp b/BasiliskII/src/SDL/video_sdl2.cpp
 index 3c116e6..2a43689 100644
 --- a/BasiliskII/src/SDL/video_sdl2.cpp
