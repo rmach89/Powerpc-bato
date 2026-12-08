@@ -7,8 +7,8 @@
   macimage.py extract-rom <image> <out>         copy the "Mac OS ROM" file out of a Mac OS CD/disk
   macimage.py check-rom <file>                  exit 0 if SheepShaver supports this ROM file
   macimage.py has-system <image>                exit 0 if the disk has an installed System Folder
-  macimage.py add-file <disk> <file> [Vol:Folder]  copy a Mac file (BinHex, MacBinary or plain) onto an HFS+ disk
-  macimage.py remove-file <disk> <Vol:Path>     delete a file from an HFS+ disk
+  macimage.py add-file <disk> <file> [Vol:Folder]  copy a Mac file (BinHex, MacBinary or plain) onto a Mac disk (HFS or HFS+)
+  macimage.py remove-file <disk> <Vol:Path>     delete a file from a Mac disk
   macimage.py boot-check <image>                say why SheepShaver might not start up from a disk
   macimage.py fix-boot <image>                  bless the System Folder and add missing boot blocks
   macimage.py volname <image>                   print the volume name
@@ -22,7 +22,7 @@
   macimage.py autostart-remove <system.dsk>     remove the startup item again
 
 Reads raw volumes, Apple Partition Map images (.iso/.toast/.cdr hybrids) and
-HFS volumes with an embedded HFS+ volume. Writes only to HFS+ system disks,
+HFS volumes with an embedded HFS+ volume. Writes to HFS and HFS+ system disks,
 logging the original bytes first so a failed change is rolled back.
 """
 import base64
@@ -870,6 +870,14 @@ class HFSPlusWriter:
             struct.pack_into(">H", out, ns - 2 * (k + 1), o)
         return out
 
+    def keysize(self, rec):
+        """Bytes of the key, with its length field (the record data follows)."""
+        return 2 + struct.unpack(">H", rec[0:2])[0]
+
+    def ptr(self, rec):
+        k = self.keysize(rec)
+        return struct.unpack(">I", rec[k:k + 4])[0]
+
     @staticmethod
     def rec_key(rec):
         parent = struct.unpack(">I", rec[2:6])[0]
@@ -891,10 +899,9 @@ class HFSPlusWriter:
                 raise ImageError("unexpected catalog node type")
             child = None
             for rec in self.records(node):
-                klen = struct.unpack(">H", rec[0:2])[0]
                 rkey = self.rec_key(rec)
                 if child is None or not self.key_lt(key, rkey):
-                    child = struct.unpack(">I", rec[2 + klen:6 + klen])[0]
+                    child = self.ptr(rec)
                 else:
                     break
             node_no = child
@@ -942,9 +949,8 @@ class HFSPlusWriter:
                 raise ImageError("unexpected catalog node type")
             child = None
             for rec in self.records(node):
-                klen = struct.unpack(">H", rec[0:2])[0]
                 if child is None or not self.key_lt(key, self.rec_key(rec)):
-                    child = struct.unpack(">I", rec[2 + klen:6 + klen])[0]
+                    child = self.ptr(rec)
                 else:
                     break
             node_no = child
@@ -981,10 +987,9 @@ class HFSPlusWriter:
         struct.pack_into(fmt, header, 14 + off, value)
         self.write_node(0, header)
 
-    @staticmethod
-    def _key_bytes(rec):
-        klen = struct.unpack(">H", rec[0:2])[0]
-        return rec[:2 + klen]
+    def _key_bytes(self, rec):
+        """The key of a record, as an index node record starts."""
+        return rec[:self.keysize(rec)]
 
     def _insert_at(self, path, idx, rec):
         key = self.rec_key(rec)
@@ -1055,9 +1060,8 @@ class HFSPlusWriter:
         parent = self.read_node(parent_no)
         recs = self.records(parent)
         for i, r in enumerate(recs):
-            klen = struct.unpack(">H", r[0:2])[0]
-            if struct.unpack(">I", r[2 + klen:6 + klen])[0] == path[idx]:
-                recs[i] = self._key_bytes(first_rec) + r[2 + klen:6 + klen]
+            if self.ptr(r) == path[idx]:
+                recs[i] = self._key_bytes(first_rec) + struct.pack(">I", path[idx])
                 self.write_node(parent_no, self.build_node(parent, recs))
                 if i == 0 and idx - 1 > 0:
                     self._fix_parent_key(path, idx - 1, recs[0])
@@ -1107,6 +1111,9 @@ class HFSPlusWriter:
                 out += self._read(self.base + start * self.bs, count * self.bs)
         return out[:nbytes]
 
+    def _bitmap_offset(self, i):
+        return self._fork_offset(self.alloc_ext, i)
+
     def alloc_block(self):
         bitmap = self._bitmap()
         middle = len(bitmap) // 2               # away from the catalog and system files
@@ -1118,13 +1125,13 @@ class HFSPlusWriter:
                 for bit in range(8):
                     blk = i * 8 + bit
                     if blk < self.total_blocks and not byte & (0x80 >> bit):
-                        off = self._fork_offset(self.alloc_ext, i)
+                        off = self._bitmap_offset(i)
                         self._write(off, bytes([byte | (0x80 >> bit)]))
                         return blk
         raise ImageError("disk is full")
 
     def free_block(self, blk):
-        off = self._fork_offset(self.alloc_ext, blk // 8)
+        off = self._bitmap_offset(blk // 8)
         byte = self._read(off, 1)[0]
         self._write(off, bytes([byte & ~(0x80 >> (blk % 8)) & 0xFF]))
 
@@ -1170,7 +1177,7 @@ class HFSPlusWriter:
                 bitmap[blk >> 3] |= 0x80 >> (blk & 7)
                 touched.add(blk >> 3)
         for i in sorted(touched):
-            self._write(self._fork_offset(self.alloc_ext, i), bytes([bitmap[i]]))
+            self._write(self._bitmap_offset(i), bytes([bitmap[i]]))
         return chosen
 
     def write_extents(self, extents, data):
@@ -1184,7 +1191,7 @@ class HFSPlusWriter:
             pos += count * self.bs
 
     # -- volume header
-    def update_header(self, files=0, free=0, next_id=0):
+    def update_header(self, files=0, free=0, next_id=0, parent=None):
         vh = self.vh
         for off, delta in ((32, files), (48, free), (64, next_id), (68, 1)):
             struct.pack_into(">I", vh, off, struct.unpack(">I", vh[off:off + 4])[0] + delta)
@@ -1192,6 +1199,57 @@ class HFSPlusWriter:
         self._write(self.base + 1024, vh)
         alt = self.base + self.total_blocks * self.bs - 1024
         self._write(alt, vh)
+
+    # -- catalog records, in this volume's format
+    max_extents = 8
+
+    def next_cnid(self):
+        return struct.unpack(">I", self.vh[64:68])[0]
+
+    def key(self, parent, name):
+        return cat_key(parent, name)
+
+    def file_record(self, parent, name, cnid, ftype, creator, fdflags, dsize, dext, rsize, rext):
+        now = hfs_now()
+        body = bytearray(248)
+        struct.pack_into(">hHII", body, 0, 2, 0x0002, 0, cnid)
+        struct.pack_into(">IIIII", body, 12, now, now, now, now, 0)
+        body[48:52], body[52:56] = ftype[:4].ljust(4), creator[:4].ljust(4)
+        struct.pack_into(">H", body, 56, fdflags)
+        struct.pack_into(">QII", body, 88, dsize, 0, sum(c for _, c in dext))
+        for k, (st, ct) in enumerate(dext):
+            struct.pack_into(">II", body, 104 + 8 * k, st, ct)
+        struct.pack_into(">QII", body, 168, rsize, 0, sum(c for _, c in rext))
+        for k, (st, ct) in enumerate(rext):
+            struct.pack_into(">II", body, 184 + 8 * k, st, ct)
+        return self.key(parent, name) + bytes(body)
+
+    def file_thread(self, cnid, parent, name):
+        return self.key(cnid, "") + struct.pack(">hhI", 4, 0, parent) + utf16_name(name)
+
+    def file_forks(self, rec):
+        """((data size, extents), (resource size, extents)) of a file record."""
+        b = rec[self.keysize(rec):]
+        def fork(at):
+            size = struct.unpack(">Q", b[at:at + 8])[0]
+            ext = [struct.unpack(">II", b[at + 16 + 8 * k:at + 24 + 8 * k]) for k in range(8)]
+            return size, [e for e in ext if e[1]]
+        return fork(88), fork(168)
+
+    def set_file_info(self, rec, ftype, creator, fdflags, rsize=None):
+        k = self.keysize(rec)
+        b = bytearray(rec[k:])
+        b[48:52], b[52:56] = ftype, creator
+        struct.pack_into(">H", b, 56, fdflags)
+        if rsize is not None:
+            struct.pack_into(">Q", b, 168, rsize)
+        return rec[:k] + bytes(b)
+
+    def bump_valence_rec(self, rec, delta):
+        k = self.keysize(rec)
+        rec = bytearray(rec)
+        struct.pack_into(">I", rec, k + 4, max(0, struct.unpack(">I", rec[k + 4:k + 8])[0] + delta))
+        return bytes(rec)
 
     # -- commit with undo log
     def commit(self, verify=None):
@@ -1216,6 +1274,141 @@ class HFSPlusWriter:
             raise
         os.remove(undo)
         self.writes = {}
+
+
+class HFSWriter(HFSPlusWriter):
+    """The same editor for a Mac OS Standard (HFS) volume: 512-byte catalog
+    nodes, Mac Roman names, fixed-size index keys, a Master Directory Block."""
+    max_extents = 3
+
+    def __init__(self, path):
+        self.path = path
+        self.f = open(path, "r+b")
+        vols = [v for v in find_volumes(self.f) if v[1] == "hfs"]
+        if not vols:
+            raise ImageError("not an HFS disk")
+        self.vol = vols[0][0]
+        self.f.seek(self.vol + 1024)
+        self.mdb = bytearray(self.f.read(512))
+        m = self.mdb
+        self.bitmap_start = self.vol + struct.unpack(">H", m[14:16])[0] * SECTOR
+        self.total_blocks = struct.unpack(">H", m[18:20])[0]
+        self.bs = struct.unpack(">I", m[20:24])[0]
+        self.base = self.vol + struct.unpack(">H", m[28:30])[0] * SECTOR
+        self.cat_ext = [struct.unpack(">HH", m[150 + 4 * k:154 + 4 * k]) for k in range(3)]
+        self.alloc_ext = []
+        self.writes = {}
+        first = self._read(self._fork_offset(self.cat_ext, 0), 512)
+        self.node_size = struct.unpack(">H", first[32:34])[0]
+        self.root = struct.unpack(">I", first[16:20])[0]
+        self.depth = struct.unpack(">H", first[14:16])[0]
+        self.max_key = struct.unpack(">H", first[34:36])[0] or 37
+
+    # keys: length byte, reserved byte, parent id, Pascal name; data starts even
+    def keysize(self, rec):
+        n = 1 + rec[0]
+        return n + (n & 1)
+
+    def rec_key(self, rec):
+        parent = struct.unpack(">I", rec[2:6])[0]
+        return parent, rec[7:7 + rec[6]].decode("mac_roman", "replace")
+
+    def key(self, parent, name):
+        raw = name.encode("mac_roman", "replace")[:31]
+        k = bytes([6 + len(raw), 0]) + struct.pack(">I", parent) + bytes([len(raw)]) + raw
+        return k + (b"\0" if len(k) & 1 else b"")
+
+    def _key_bytes(self, rec):
+        # index keys are always max_key long
+        k = rec[:1 + rec[0]]
+        return bytes([self.max_key]) + k[1:].ljust(self.max_key, b"\0")
+
+    def _bitmap(self):
+        nbytes = (self.total_blocks + 7) // 8
+        return self._read(self.bitmap_start, nbytes)
+
+    def _bitmap_offset(self, i):
+        return self.bitmap_start + i
+
+    def next_cnid(self):
+        return struct.unpack(">I", self.mdb[30:34])[0]
+
+    def update_header(self, files=0, free=0, next_id=0, parent=None):
+        m = self.mdb
+        struct.pack_into(">I", m, 30, struct.unpack(">I", m[30:34])[0] + next_id)
+        struct.pack_into(">H", m, 34, struct.unpack(">H", m[34:36])[0] + free)
+        struct.pack_into(">I", m, 84, struct.unpack(">I", m[84:88])[0] + files)
+        if parent == 2:
+            struct.pack_into(">H", m, 12, struct.unpack(">H", m[12:14])[0] + files)
+        struct.pack_into(">I", m, 70, struct.unpack(">I", m[70:74])[0] + 1)   # write count
+        struct.pack_into(">I", m, 6, hfs_now())                               # modified
+        self._write(self.vol + 1024, m)
+        nblk = self.total_blocks
+        alt = self.base + nblk * self.bs
+        for off in (alt, alt + SECTOR, self.vol + os.fstat(self.f.fileno()).st_size - self.vol - 1024):
+            self.f.seek(off)
+            if self.f.read(2) == b"BD":
+                self._write(off, m)
+                break
+
+    def file_record(self, parent, name, cnid, ftype, creator, fdflags, dsize, dext, rsize, rext):
+        now = hfs_now()
+        b = bytearray(102)
+        b[0] = 2
+        b[4:8], b[8:12] = ftype[:4].ljust(4), creator[:4].ljust(4)
+        struct.pack_into(">H", b, 12, fdflags)
+        struct.pack_into(">I", b, 20, cnid)
+        struct.pack_into(">II", b, 26, dsize, sum(c for _, c in dext) * self.bs)
+        struct.pack_into(">II", b, 36, rsize, sum(c for _, c in rext) * self.bs)
+        struct.pack_into(">III", b, 44, now, now, 0)
+        for k, (st, ct) in enumerate(dext):
+            struct.pack_into(">HH", b, 74 + 4 * k, st, ct)
+        for k, (st, ct) in enumerate(rext):
+            struct.pack_into(">HH", b, 86 + 4 * k, st, ct)
+        return self.key(parent, name) + bytes(b)
+
+    def file_thread(self, cnid, parent, name):
+        return None      # Mac OS doesn't keep file threads on HFS
+
+    def file_forks(self, rec):
+        b = rec[self.keysize(rec):]
+        def fork(size_at, ext_at):
+            ext = [struct.unpack(">HH", b[ext_at + 4 * k:ext_at + 4 + 4 * k]) for k in range(3)]
+            return struct.unpack(">I", b[size_at:size_at + 4])[0], [e for e in ext if e[1]]
+        return fork(26, 74), fork(36, 86)
+
+    def set_file_info(self, rec, ftype, creator, fdflags, rsize=None):
+        k = self.keysize(rec)
+        b = bytearray(rec[k:])
+        b[4:8], b[8:12] = ftype, creator
+        struct.pack_into(">H", b, 12, fdflags)
+        if rsize is not None:
+            struct.pack_into(">I", b, 36, rsize)
+        return rec[:k] + bytes(b)
+
+    def bump_valence_rec(self, rec, delta):
+        k = self.keysize(rec)
+        rec = bytearray(rec)
+        struct.pack_into(">H", rec, k + 4, max(0, struct.unpack(">H", rec[k + 4:k + 6])[0] + delta))
+        return bytes(rec)
+
+    def key_lt(self, a, b):
+        return (a[0], hfs_order(a[1])) < (b[0], hfs_order(b[1]))
+
+
+def hfs_order(name):
+    """Sort key close to the HFS catalog's case- and accent-insensitive order."""
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", name.upper()) if not unicodedata.combining(c))
+
+
+def open_writer(path):
+    """The catalog editor that fits the first Mac volume on a disk."""
+    with open(path, "rb") as f:
+        vols = find_volumes(f)
+    if not vols:
+        raise ImageError("no Mac volume on %s" % os.path.basename(path))
+    return HFSPlusWriter(path) if vols[0][1] == "hfsplus" else HFSWriter(path)
 
 
 def rollback(path):
@@ -1300,7 +1493,7 @@ def alias_for(image_path, app_path):
     if not entry:
         raise ImageError('"%s" was not found on %s' % (app_path, os.path.basename(image_path)))
     parent = cat.folders.get(entry.parent)
-    return build_alias(cat.volume_name, cat.create_date, b"H+" if cat.kind == "hfsplus" else b"\0\0",
+    return build_alias(cat.volume_name, cat.create_date, b"H+" if cat.kind == "hfsplus" else b"BD",
                        0 if image_path.lower().endswith((".dsk", ".hfv", ".hda")) else 5,
                        entry.parent, entry.name, entry.cnid, entry.created, entry.ftype,
                        entry.creator, app_path, parent.name if parent else "")
@@ -1339,44 +1532,33 @@ def set_autostart(system_disk, image, app_path):
         alias_type, alias_creator = b"adrp", b"MACS"
     rsrc = build_resource_fork(b"alis", 0, alias)
 
-    w = HFSPlusWriter(system_disk)
+    w = open_writer(system_disk)
     found = w.lookup((startup, AUTOSTART_NAME))
+    nblk = (len(rsrc) + w.bs - 1) // w.bs
     if not found:
-        blk = w.alloc_block()
-        if len(rsrc) > w.bs:
-            raise ImageError("alias too large")
-        file_id = struct.unpack(">I", w.vh[64:68])[0]
-        now = hfs_now()
-        body = bytearray(248)
-        struct.pack_into(">hHII", body, 0, 2, 0x0002, 0, file_id)
-        struct.pack_into(">IIIII", body, 12, now, now, now, now, 0)
-        body[48:52], body[52:56] = alias_type, alias_creator
-        struct.pack_into(">H", body, 56, 0x8000)      # kIsAlias
-        struct.pack_into(">QIIII", body, 168, len(rsrc), 0, 1, blk, 1)
-        w.insert(cat_key(startup, AUTOSTART_NAME) + bytes(body))
-        thread = struct.pack(">hhI", 4, 0, startup) + utf16_name(AUTOSTART_NAME)
-        w.insert(cat_key(file_id, "") + thread)
-        # one more item in Startup Items
-        fnode, folder_node, fi, frec = w.lookup((sys_cat.folders[startup].parent, sys_cat.folders[startup].name))
-        klen = struct.unpack(">H", frec[0:2])[0]
-        frec = bytearray(frec)
-        b = 2 + klen
-        struct.pack_into(">I", frec, b + 4, struct.unpack(">I", frec[b + 4:b + 8])[0] + 1)
-        w.replace((sys_cat.folders[startup].parent, sys_cat.folders[startup].name), bytes(frec))
-        w.update_header(files=1, free=-1, next_id=1)
-        w._write(w.base + blk * w.bs, rsrc.ljust(w.bs, b"\0"))
+        ext = w.alloc_extents(nblk, w.max_extents)
+        file_id = w.next_cnid()
+        w.insert(w.file_record(startup, AUTOSTART_NAME, file_id, alias_type, alias_creator,
+                               0x8000, 0, [], len(rsrc), ext))          # kIsAlias
+        thread = w.file_thread(file_id, startup, AUTOSTART_NAME)
+        if thread:
+            w.insert(thread)
+        folder = sys_cat.folders[startup]
+        fkey = (folder.parent, folder.name)
+        w.replace(fkey, w.bump_valence_rec(w.lookup(fkey)[3], +1))
+        w.update_header(files=1, free=-nblk, next_id=1, parent=startup)
+        w.write_extents(ext, rsrc)
     else:
-        node_no, node, i, rec = found
-        klen = struct.unpack(">H", rec[0:2])[0]
-        body = bytearray(rec[2 + klen:])
-        start, count = struct.unpack(">II", body[184:192])
-        if not count or len(rsrc) > count * w.bs:
+        rec = found[3]
+        (_ds, _de), (_rs, rext) = w.file_forks(rec)
+        room = sum(c for _, c in rext) * w.bs
+        if len(rsrc) > room:
             raise ImageError("autostart alias has no room")
-        struct.pack_into(">Q", body, 168, len(rsrc))
-        body[48:52], body[52:56] = alias_type, alias_creator
-        struct.pack_into(">H", body, 56, 0x8000)      # kIsAlias, nothing else
-        w.replace((startup, AUTOSTART_NAME), rec[:2 + klen] + bytes(body))
-        w._write(w.base + start * w.bs, rsrc.ljust(count * w.bs, b"\0"))
+        w.replace((startup, AUTOSTART_NAME), w.set_file_info(rec, alias_type, alias_creator, 0x8000, len(rsrc)))
+        pos = 0
+        for st, ct in rext:
+            w._write(w.base + st * w.bs, rsrc[pos:pos + ct * w.bs].ljust(ct * w.bs, b"\0"))
+            pos += ct * w.bs
 
     def verify():
         cat = first_catalog(system_disk)
@@ -1389,26 +1571,26 @@ def remove_autostart(system_disk):
     rollback(system_disk)
     sys_cat = first_catalog(system_disk)
     item = next((e for e in sys_cat.files if e.name == AUTOSTART_NAME), None)
-    if not item:
-        return
-    w = HFSPlusWriter(system_disk)
-    _n, _node, _i, rec = w.lookup((item.parent, item.name))
-    klen = struct.unpack(">H", rec[0:2])[0]
-    body = rec[2 + klen:]
-    start, count = struct.unpack(">II", body[184:192])
+    if item:
+        _remove_entry(system_disk, sys_cat, item)
+
+
+def _remove_entry(disk, cat, item):
+    w = open_writer(disk)
+    rec = w.lookup((item.parent, item.name))[3]
+    (_ds, dext), (_rs, rext) = w.file_forks(rec)
+    freed = 0
+    for st, ct in dext + rext:
+        for blk in range(st, st + ct):
+            w.free_block(blk)
+        freed += ct
     w.delete((item.parent, item.name))
-    w.delete((item.cnid, ""))
-    folder = sys_cat.folders[item.parent]
-    _n, _node, _i, frec = w.lookup((folder.parent, folder.name))
-    klen = struct.unpack(">H", frec[0:2])[0]
-    frec = bytearray(frec)
-    b = 2 + klen
-    struct.pack_into(">I", frec, b + 4, max(0, struct.unpack(">I", frec[b + 4:b + 8])[0] - 1))
-    w.replace((folder.parent, folder.name), bytes(frec))
-    for blk in range(start, start + count):
-        w.free_block(blk)
-    w.update_header(files=-1, free=count)
-    w.commit(lambda: not any(e.name == AUTOSTART_NAME for e in first_catalog(system_disk).files))
+    if w.lookup((item.cnid, "")):
+        w.delete((item.cnid, ""))
+    _bump_valence(w, cat, item.parent, -1)
+    w.update_header(files=-1, free=freed, parent=item.parent)
+    w.commit(lambda: not any(e.parent == item.parent and e.name == item.name
+                             for e in first_catalog(disk).files))
 
 
 # ---------------------------------------------------------------- Mac files in, out
@@ -1531,30 +1713,23 @@ def add_file(disk, src, folder_path=None):
         name = stem[:31 - len(suffix)] + suffix
         n += 1
 
-    w = HFSPlusWriter(disk)
+    w = open_writer(disk)
+    if isinstance(w, HFSWriter):
+        name = name.encode("mac_roman", "replace")[:31].decode("mac_roman")
     dblocks = (len(data) + w.bs - 1) // w.bs
     rblocks = (len(rsrc) + w.bs - 1) // w.bs
-    dext = w.alloc_extents(dblocks)
-    rext = w.alloc_extents(rblocks)
+    dext = w.alloc_extents(dblocks, w.max_extents)
+    rext = w.alloc_extents(rblocks, w.max_extents)
     w.write_extents(dext, data)
     w.write_extents(rext, rsrc)
-    file_id = struct.unpack(">I", w.vh[64:68])[0]
-    now = hfs_now()
-    body = bytearray(248)
-    struct.pack_into(">hHII", body, 0, 2, 0x0002, 0, file_id)
-    struct.pack_into(">IIIII", body, 12, now, now, now, now, 0)
-    body[48:52], body[52:56] = ftype[:4].ljust(4), creator[:4].ljust(4)
-    struct.pack_into(">H", body, 56, flags & ~0x0100 & 0xFEFF)   # not "inited"
-    struct.pack_into(">QII", body, 88, len(data), 0, dblocks)
-    for k, (st, ct) in enumerate(dext):
-        struct.pack_into(">II", body, 104 + 8 * k, st, ct)
-    struct.pack_into(">QII", body, 168, len(rsrc), 0, rblocks)
-    for k, (st, ct) in enumerate(rext):
-        struct.pack_into(">II", body, 184 + 8 * k, st, ct)
-    w.insert(cat_key(parent, name) + bytes(body))
-    w.insert(cat_key(file_id, "") + struct.pack(">hhI", 4, 0, parent) + utf16_name(name))
+    file_id = w.next_cnid()
+    w.insert(w.file_record(parent, name, file_id, ftype, creator, flags & 0xFEFF,
+                           len(data), dext, len(rsrc), rext))
+    thread = w.file_thread(file_id, parent, name)
+    if thread:
+        w.insert(thread)
     _bump_valence(w, cat, parent, +1)
-    w.update_header(files=1, free=-(dblocks + rblocks), next_id=1)
+    w.update_header(files=1, free=-(dblocks + rblocks), next_id=1, parent=parent)
     path = cat.path_of(cat.folders[parent]) + ":" + name if parent != 2 else cat.volume_name + ":" + name
     w.commit(lambda: any(e.name == name and e.parent == parent for e in first_catalog(disk).files))
     return path, ftype
@@ -1567,12 +1742,8 @@ def _bump_valence(w, cat, folder_id, delta):
         f = cat.folders[folder_id]
         key = (f.parent, f.name)
     found = w.lookup(key)
-    if not found:
-        return
-    rec = bytearray(found[3])
-    b = 2 + struct.unpack(">H", rec[0:2])[0]
-    struct.pack_into(">I", rec, b + 4, max(0, struct.unpack(">I", rec[b + 4:b + 8])[0] + delta))
-    w.replace(key, bytes(rec))
+    if found:
+        w.replace(key, w.bump_valence_rec(found[3], delta))
 
 
 def remove_file(disk, mac_path):
@@ -1581,21 +1752,7 @@ def remove_file(disk, mac_path):
     item = next((e for e in cat.files if cat.path_of(e) == mac_path), None)
     if not item:
         return False
-    w = HFSPlusWriter(disk)
-    rec = w.lookup((item.parent, item.name))[3]
-    body = rec[2 + struct.unpack(">H", rec[0:2])[0]:]
-    freed = 0
-    for base_off in (104, 184):
-        for k in range(8):
-            st, ct = struct.unpack(">II", body[base_off + 8 * k:base_off + 8 * k + 8])
-            for blk in range(st, st + ct):
-                w.free_block(blk)
-            freed += ct
-    w.delete((item.parent, item.name))
-    w.delete((item.cnid, ""))
-    _bump_valence(w, cat, item.parent, -1)
-    w.update_header(files=-1, free=freed)
-    w.commit(lambda: not any(cat.path_of(e) == mac_path for e in first_catalog(disk).files))
+    _remove_entry(disk, cat, item)
     return True
 
 

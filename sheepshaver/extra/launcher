@@ -412,23 +412,38 @@ echo "----"
 if [ -z "${DISPLAY}" ] && [ -z "${WAYLAND_DISPLAY}" ] && [ -d /tmp/.X11-unix ]; then
     export DISPLAY=":$(ls /tmp/.X11-unix | head -n1 | tr -dc 0-9)"
 fi
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-mkdir -p "${XDG_RUNTIME_DIR}" 2>/dev/null
+# Sound server: Batocera runs PipeWire with a PulseAudio socket, usually in
+# /var/run. Point SDL at the one that exists, whatever ES or F1 passed on.
+for dir in "${XDG_RUNTIME_DIR}" /var/run /run "/run/user/$(id -u)" /run/user/*; do
+    [ -n "${dir}" ] || continue
+    if [ -S "${dir}/pulse/native" ] || [ -S "${dir}/pipewire-0" ]; then
+        export XDG_RUNTIME_DIR="${dir}"
+        break
+    fi
+done
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/var/run}"
+if [ -z "${PULSE_SERVER}" ] && [ -S "${XDG_RUNTIME_DIR}/pulse/native" ]; then
+    export PULSE_SERVER="unix:${XDG_RUNTIME_DIR}/pulse/native"
+fi
 
 # Audio: PulseAudio (PipeWire's Pulse layer on Batocera 44) is the steadiest
 # for SDL here; SDL takes the first of the list that works.
 audio_driver="$(conf_get sheepshaver_audio_driver auto)"
 if [ "${audio_driver}" = "auto" ]; then
-    export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-pulseaudio,pipewire,alsa}"
+    export SDL_AUDIODRIVER="pulseaudio,pipewire,alsa"
 else
     export SDL_AUDIODRIVER="${audio_driver}"
 fi
 
+echo "Sound: SDL_AUDIODRIVER=${SDL_AUDIODRIVER} PULSE_SERVER=${PULSE_SERVER:-none} XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR}"
 export SHEEPSHAVER_EXIT_APP="${exit_app}"
 command -v unclutter-remote >/dev/null 2>&1 && unclutter-remote -s
 
 cd "${ADDON_DIR}" || exit 1
-"${BIN}" --config "${PREFS}" 2>&1 | tee "${SAVES_DIR}/.last-run.log"
+# Line-buffered so SheepShaver's messages (sound errors, say) reach the log
+unbuffer=()
+command -v stdbuf >/dev/null 2>&1 && unbuffer=(stdbuf -oL -eL)
+"${unbuffer[@]}" "${BIN}" --config "${PREFS}" 2>&1 | tee "${SAVES_DIR}/.last-run.log"
 status=${PIPESTATUS[0]}
 
 # SheepShaver can't patch this ROM version: say so on screen, not just in the log
