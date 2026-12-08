@@ -68,6 +68,9 @@ fail() {
 }
 
 # ES is still waiting on this launch, so refresh its lists a little later
+# new_lines <old list> <new list>: lines of the new list not in the old one
+new_lines() { awk 'NR == FNR { seen[$0] = 1; next } $0 != "" && !($0 in seen)' <(printf '%s\n' "$1") <(printf '%s\n' "$2"); }
+
 reload_es() { (sleep 6; curl -s -m 10 http://127.0.0.1:1234/reloadgames >/dev/null 2>&1) & }
 
 # Setting lookup: generator env (SHEEPSHAVER_<KEY>) > per-game > system > default.
@@ -203,9 +206,23 @@ install)
         fi
     fi
 
+    # A disk image that came as BinHex or MacBinary (or a Disk Copy image
+    # passed on from an archive): make it a plain image first
+    if [[ "${lower}" =~ \.(hqx|bin)$ ]] && [ -z "${SHEEPSHAVER_CHAIN_INSTALLER:-}" ]; then
+        mkdir -p "${INSTALL_DIR}/.converted"
+        unpacked="${INSTALL_DIR}/.converted/${game_name}.img"
+        if what="$(macimage unpack-image "${rom}" "${unpacked}" 2>/dev/null)"; then
+            echo "${rom}: ${what}"
+            src="${unpacked}"
+            lower="${unpacked,,}"
+        else
+            rm -f "${unpacked}"
+        fi
+    fi
+
     if [ -n "${SHEEPSHAVER_CHAIN_INSTALLER:-}" ]; then
         kind="unpackedinstaller"
-    elif [[ "${lower}" =~ \.(sit|hqx|sea|cpt)$ ]] || { [[ "${lower}" == *.bin ]] && macimage is-macbinary "${rom}"; }; then
+    elif [ "${src}" = "${rom}" ] && { [[ "${lower}" =~ \.(sit|hqx|sea|cpt)$ ]] || { [[ "${lower}" == *.bin ]] && macimage is-macbinary "${rom}"; }; }; then
         kind="archive"
     elif [[ "${lower}" =~ \.(cue|bin)$ ]]; then
         kind="plaincd"
@@ -322,9 +339,11 @@ fi
 # The programs on Macintosh HD before installing, to spot the new game after
 before=""
 before_installers=""
+before_images=""
 if [ -n "${session}" ]; then
     before="$(macimage apps "${SYSTEM_DISK}" --games 2>/dev/null)"
     before_installers="$(macimage apps "${SYSTEM_DISK}" --installers 2>/dev/null)"
+    before_images="$(macimage images "${SYSTEM_DISK}" 2>/dev/null)"
 fi
 
 # What Mac OS opens at startup: the game or installer, or nothing (desktop)
@@ -461,15 +480,31 @@ if [ -n "${session}" ]; then
     # The unpacked archive is no longer needed on Macintosh HD
     [ -n "${archive_path:-}" ] && macimage remove-file "${SYSTEM_DISK}" "${archive_path}" 2>/dev/null
     after="$(macimage apps "${SYSTEM_DISK}" --games 2>/dev/null)"
+    # An archive that held a disk image (.img): Mac OS can't mount it here, so
+    # take it off Macintosh HD and add the game from it like a game CD/disk
+    if [ "${session}" = "archive" ] && [ -z "$(new_lines "${before}" "${after}")" ]; then
+        new_image="$(new_lines "${before_images}" "$(macimage images "${SYSTEM_DISK}" 2>/dev/null)" | head -n1)"
+        if [ -n "${new_image}" ]; then
+            mkdir -p "${INSTALL_DIR}/.converted"
+            converted="${INSTALL_DIR}/.converted/${game_name}.img"
+            if what="$(macimage extract-image "${SYSTEM_DISK}" "${new_image}" "${converted}")"; then
+                echo "Took ${new_image} (${what}) off Macintosh HD"
+                macimage remove-file "${SYSTEM_DISK}" "${new_image}" 2>/dev/null
+                exec "$0" "${converted}"
+            else
+                notify "${game_name}: the disk image in the archive couldn't be read ($(macimage extract-image "${SYSTEM_DISK}" "${new_image}" /dev/null 2>&1 | tail -n1))."
+            fi
+        fi
+    fi
     # An archive that held an installer: run the installer next
     if [ "${session}" = "archive" ]; then
         all_after="$(macimage apps "${SYSTEM_DISK}" --installers 2>/dev/null)"
-        new_installer="$(grep -Fxv -f <(printf '%s\n' "${before_installers}") <<< "${all_after}" | head -n1)"
-        if [ -n "${new_installer}" ] && [ -z "$(grep -Fxv -f <(printf '%s\n' "${before}") <<< "${after}")" ]; then
+        new_installer="$(new_lines "${before_installers}" "${all_after}" | head -n1)"
+        if [ -n "${new_installer}" ] && [ -z "$(new_lines "${before}" "${after}")" ]; then
             SHEEPSHAVER_CHAIN_INSTALLER="${new_installer}" exec "$0" "${rom}"
         fi
     fi
-    new_apps="$(grep -Fxv -f <(printf '%s\n' "${before}") <<< "${after}")"
+    new_apps="$(new_lines "${before}" "${after}")"
     if [ -n "${new_apps}" ]; then
         # several new programs: prefer one named like the game, then the biggest
         want="$(printf '%s' "${game_name}" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9' | cut -c1-6)"

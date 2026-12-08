@@ -9,6 +9,9 @@
   macimage.py has-system <image>                exit 0 if the disk has an installed System Folder
   macimage.py add-file <disk> <file> [Vol:Folder]  copy a Mac file (BinHex, MacBinary or plain) onto a Mac disk (HFS or HFS+)
   macimage.py remove-file <disk> <Vol:Path>     delete a file from a Mac disk
+  macimage.py images <disk>                     list disk images (.img, Disk Copy) on a Mac disk
+  macimage.py extract-image <disk> <Vol:Path> <out>  write one of them as a plain disk image
+  macimage.py unpack-image <file> <out>         the same for a BinHex/MacBinary disk image file
   macimage.py boot-check <image>                say why SheepShaver might not start up from a disk
   macimage.py fix-boot <image>                  bless the System Folder and add missing boot blocks
   macimage.py volname <image>                   print the volume name
@@ -1756,6 +1759,115 @@ def remove_file(disk, mac_path):
     return True
 
 
+# ---------------------------------------------------------------- disk images found on a disk
+
+IMAGE_TYPES = (b"rohd", b"rdxw", b"rwhd", b"rkhd", b"dimg", b"hdro", b"dImg")
+IMAGE_NAME = re.compile(r"\.(img|image|dsk|toast|iso|cdr|hfv|dmg)$", re.I)
+
+
+def resource_of_type(fork, rtype):
+    """The first resource of a type in a resource fork, or None."""
+    if len(fork) < 16:
+        return None
+    data_off, map_off = struct.unpack(">II", fork[0:8])
+    m = fork[map_off:]
+    if len(m) < 30:
+        return None
+    tl = m[struct.unpack(">H", m[24:26])[0]:]
+    for t in range(struct.unpack(">h", tl[0:2])[0] + 1):
+        ty, _n, ref = struct.unpack(">4shH", tl[2 + 8 * t:10 + 8 * t])
+        if ty == rtype:
+            ent = tl[ref:ref + 12]
+            start = data_off + struct.unpack(">I", b"\0" + ent[5:8])[0]
+            ln = struct.unpack(">I", fork[start:start + 4])[0]
+            return fork[start + 4:start + 4 + ln]
+    return None
+
+
+def ndif_to_raw(data, bcem, dst):
+    """Rebuild a Disk Copy 6 (NDIF) image from its data fork and 'bcem' map."""
+    total = struct.unpack(">I", bcem[68:72])[0]
+    data_offset = struct.unpack(">I", bcem[76:80])[0]
+    count = struct.unpack(">I", bcem[124:128])[0]
+    chunks = [struct.unpack(">III", bcem[128 + 12 * i:140 + 12 * i]) for i in range(count)]
+    with open(dst, "wb") as out:
+        out.truncate(total * SECTOR)
+        for i, (w0, off, length) in enumerate(chunks):
+            sector, ctype = w0 >> 8, w0 & 0xFF
+            if ctype == 0xFF:
+                break
+            nxt = chunks[i + 1][0] >> 8 if i + 1 < len(chunks) else total
+            span = (nxt - sector) * SECTOR
+            if ctype == 0x00 or length == 0:
+                continue                                  # zero-filled
+            src = data[data_offset + off:data_offset + off + length]
+            if ctype == 0x02 or (ctype not in (0x80, 0x81, 0x82, 0x83, 0xF0) and length == span):
+                piece = src[:span]
+            elif ctype == 0x83:
+                piece = adc_decompress(src, span)
+            else:
+                raise ImageError("this disk image uses a compression (type 0x%02X) the add-on can't read; "
+                                 "convert it with Disk Copy on a real Mac" % ctype)
+            out.seek(sector * SECTOR)
+            out.write(piece)
+
+
+def image_to_raw(data, rsrc, dst):
+    """Write a plain disk image from a Mac disk image's forks. Returns a short
+    description of what it was, or raises ImageError."""
+    import io
+    bcem = resource_of_type(rsrc, b"bcem") if rsrc else None
+    if bcem:
+        ndif_to_raw(data, bcem, dst)
+        return "Disk Copy 6 image"
+    if len(data) >= 512 and data[-512:-508] == b"koly":
+        tmp = dst + ".dmg"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        try:
+            convert_udif(tmp, dst)
+        finally:
+            os.remove(tmp)
+        return "UDIF image"
+    if len(data) > 84 + 0x400 and data[82:84] == b"\x01\x00" and 0 < data[0] < 64:
+        dlen = struct.unpack(">I", data[64:68])[0]
+        with open(dst, "wb") as f:
+            f.write(data[84:84 + dlen])
+        return "Disk Copy 4.2 image"
+    if find_volumes(io.BytesIO(data)):
+        with open(dst, "wb") as f:
+            f.write(data)
+        return "plain disk image"
+    raise ImageError("not a disk image this add-on can read")
+
+
+def disk_images(disk):
+    """Mac paths of the disk images on a disk (outside the System Folder)."""
+    cat = first_catalog(disk)
+    sys_ids = cat.system_folder_ids()
+    out = []
+    for e in cat.files:
+        if e.parent in sys_ids:
+            continue
+        if e.ftype in IMAGE_TYPES or (IMAGE_NAME.search(e.name) and e.ftype != b"APPL"):
+            out.append(cat.path_of(e))
+    return out
+
+
+def extract_image(disk, mac_path, dst):
+    cat = first_catalog(disk)
+    e = cat.find(mac_path)
+    if not e:
+        raise ImageError('"%s" not found' % mac_path)
+    return image_to_raw(e.data.read_all(), e.rsrc.read_all() if e.rsrc.size else b"", dst)
+
+
+def unpack_image_file(src, dst):
+    """A disk image that came as BinHex or MacBinary (or plain): write it raw."""
+    _name, _t, _c, _f, data, rsrc = read_mac_file(src)
+    return image_to_raw(data, rsrc, dst)
+
+
 # ---------------------------------------------------------------- blank disks
 
 def write_blank(template, dst, name=None):
@@ -1871,6 +1983,13 @@ def main(argv):
         elif cmd == "add-file":
             path, ftype = add_file(args[0], args[1], args[2] if len(args) > 2 else None)
             print("%s\t%s" % (path, ftype.decode("mac_roman")))
+        elif cmd == "images":
+            for p in disk_images(args[0]):
+                print(p)
+        elif cmd == "extract-image":
+            print(extract_image(args[0], args[1], args[2]))
+        elif cmd == "unpack-image":
+            print(unpack_image_file(args[0], args[1]))
         elif cmd == "remove-file":
             return 0 if remove_file(args[0], args[1]) else 1
         elif cmd == "volume-format":
