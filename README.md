@@ -37,7 +37,7 @@ Copy a game into `/userdata/roms/powermacinstall`, refresh the game list, and pi
 | A CD whose game runs from the CD (`.iso` `.toast` `.cdr` `.img` `.dmg`) | Added instantly. Nothing boots. |
 | A CD with an installer | Mac OS starts and **opens the installer for you**. Click through it; it installs on Macintosh HD. When the installer quits, Mac OS **shuts down by itself** and you're back in ES with the game in Power Macintosh. |
 | A CD rip (`.cue` + `.bin`) | Mac OS starts with the CD. Install the game, then Special > Shut Down. |
-| An archive (`.sit` `.hqx` `.sea` `.cpt`, MacBinary `.bin`) | Mac OS starts with it on the **Unix** disk. Unpack it onto Macintosh HD, then Special > Shut Down. |
+| An archive (`.sit` `.hqx` `.sea` `.cpt`, MacBinary `.bin`) | Copied onto Macintosh HD; Mac OS starts, StuffIt Expander unpacks it and Mac OS shuts down by itself. If it held an installer, that opens next. |
 
 `.dmg` images are converted automatically. Keep the CD images in the Install folder, because games that check for their CD use them.
 

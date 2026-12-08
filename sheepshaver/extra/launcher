@@ -12,8 +12,10 @@
 #   - a CD with an installer: Mac OS boots and opens the installer by itself.
 #     Click through it (it installs on Macintosh HD); when the installer quits,
 #     Mac OS shuts down, you are back in ES, and the game is in Power Macintosh.
-#   - an archive (.sit .hqx .sea .cpt, MacBinary .bin): Mac OS boots with it on
-#     the "Unix" disk. Unpack it, put the game on Macintosh HD, shut down.
+#   - an archive (.sit .hqx .sea .cpt, MacBinary .bin): it is copied onto
+#     Macintosh HD and Mac OS opens it at startup, so StuffIt Expander unpacks
+#     it there. Then Mac OS shuts down and the game is added; if the archive
+#     held an installer, that runs next the same way as a CD installer.
 # Playing (Power Macintosh): Mac OS boots, opens the game, and shuts down back
 # to ES when you quit the game.
 
@@ -201,7 +203,9 @@ install)
         fi
     fi
 
-    if [[ "${lower}" =~ \.(sit|hqx|sea|cpt)$ ]] || { [[ "${lower}" == *.bin ]] && macimage is-macbinary "${rom}"; }; then
+    if [ -n "${SHEEPSHAVER_CHAIN_INSTALLER:-}" ]; then
+        kind="unpackedinstaller"
+    elif [[ "${lower}" =~ \.(sit|hqx|sea|cpt)$ ]] || { [[ "${lower}" == *.bin ]] && macimage is-macbinary "${rom}"; }; then
         kind="archive"
     elif [[ "${lower}" =~ \.(cue|bin)$ ]]; then
         kind="plaincd"
@@ -258,9 +262,41 @@ install)
             notify "Install ${game_name} on Macintosh HD, then choose Special > Shut Down."
             ;;
         archive)
+            # Copy the archive onto Macintosh HD and have Mac OS open it at
+            # startup: StuffIt Expander (part of Mac OS 9) unpacks it next to it
+            # and quits, Mac OS shuts down, and the new game is added. A
+            # self-extracting archive (.sea) runs by itself the same way.
             session="archive"
-            cp -f "${rom}" "${SHARED_DIR}/$(basename "${rom}")"
-            notify "${game_name} is on the Unix disk: unpack it onto Macintosh HD, then Special > Shut Down."
+            expander="$(macimage apps "${SYSTEM_DISK}" 2>/dev/null | grep -i -m1 ':stuffit expander[^:]*$')"
+            if added="$(macimage add-file "${SYSTEM_DISK}" "${rom}")" && [ -n "${added}" ]; then
+                archive_path="${added%%$'\t'*}"
+                archive_type="${added##*$'\t'}"
+                autostart="${archive_path}"
+                autostart_image="${SYSTEM_DISK}"
+                if [ "${archive_type}" = "APPL" ]; then
+                    exit_app="${archive_path##*:}"
+                    notify "Unpacking ${game_name}: if it asks where to put it, pick Macintosh HD."
+                elif [ -n "${expander}" ]; then
+                    exit_app="${expander##*:}"
+                    notify "Unpacking ${game_name} onto Macintosh HD..."
+                else
+                    notify "${game_name} is on Macintosh HD, but StuffIt Expander isn't: unpack it with another program, then Special > Shut Down."
+                fi
+                [ "$(conf_get sheepshaver_exit_on_quit 1)" = "1" ] || exit_app=""
+            else
+                archive_path=""
+                cp -f "${rom}" "${SHARED_DIR}/$(basename "${rom}")"
+                notify "${game_name} is on the Unix disk: unpack it onto Macintosh HD, then Special > Shut Down."
+            fi
+            ;;
+        unpackedinstaller)
+            # The archive held an installer: run it now (see the end of this script)
+            session="install"
+            autostart="${SHEEPSHAVER_CHAIN_INSTALLER}"
+            autostart_image="${SYSTEM_DISK}"
+            [ "$(conf_get sheepshaver_exit_on_quit 1)" = "1" ] && exit_app="${autostart##*:}"
+            unset SHEEPSHAVER_CHAIN_INSTALLER
+            notify "Installing ${game_name}: click through the installer. It installs on Macintosh HD."
             ;;
     esac
     ;;
@@ -284,8 +320,10 @@ fi
 
 # The programs on Macintosh HD before installing, to spot the new game after
 before=""
+before_installers=""
 if [ -n "${session}" ]; then
     before="$(macimage apps "${SYSTEM_DISK}" --games 2>/dev/null)"
+    before_installers="$(macimage apps "${SYSTEM_DISK}" --installers 2>/dev/null)"
 fi
 
 # What Mac OS opens at startup: the game or installer, or nothing (desktop)
@@ -404,7 +442,17 @@ command -v unclutter-remote >/dev/null 2>&1 && unclutter-remote -h
 # After installing: the new program on Macintosh HD is the game
 if [ -n "${session}" ]; then
     rm -f "${SHARED_DIR}/$(basename "${rom}")" 2>/dev/null
+    # The unpacked archive is no longer needed on Macintosh HD
+    [ -n "${archive_path:-}" ] && macimage remove-file "${SYSTEM_DISK}" "${archive_path}" 2>/dev/null
     after="$(macimage apps "${SYSTEM_DISK}" --games 2>/dev/null)"
+    # An archive that held an installer: run the installer next
+    if [ "${session}" = "archive" ]; then
+        all_after="$(macimage apps "${SYSTEM_DISK}" --installers 2>/dev/null)"
+        new_installer="$(grep -Fxv -f <(printf '%s\n' "${before_installers}") <<< "${all_after}" | head -n1)"
+        if [ -n "${new_installer}" ] && [ -z "$(grep -Fxv -f <(printf '%s\n' "${before}") <<< "${after}")" ]; then
+            SHEEPSHAVER_CHAIN_INSTALLER="${new_installer}" exec "$0" "${rom}"
+        fi
+    fi
     new_apps="$(grep -Fxv -f <(printf '%s\n' "${before}") <<< "${after}")"
     if [ -n "${new_apps}" ]; then
         # several new programs: prefer one named like the game, then the biggest
