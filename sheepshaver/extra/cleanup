@@ -1,0 +1,46 @@
+#!/bin/bash
+# Power Mac cleanup: when a game is deleted in ES (its .sheep file is gone),
+# delete its own disk in /userdata/saves/powermac/games and the converted
+# image it was made from. Saves, Macintosh HD and install files are kept.
+#
+#   cleanup          clean up once
+#   cleanup --watch  keep watching /userdata/roms/powermac (run by the service)
+ROMS_DIR="${SHEEPSHAVER_ROMS_DIR:-/userdata/roms/powermac}"
+INSTALL_DIR="${SHEEPSHAVER_INSTALL_DIR:-/userdata/roms/powermacinstall}"
+GAMES_DIR="${SHEEPSHAVER_GAMES_DIR:-/userdata/saves/powermac/games}"
+LOG="/userdata/system/logs/sheepshaver-cleanup.log"
+
+cleanup_once() {
+    local f name
+    for f in "${GAMES_DIR}"/*.dsk "${INSTALL_DIR}"/.converted/*; do
+        [ -f "${f}" ] || continue
+        # still used by a game?
+        grep -qsF "${f}" "${ROMS_DIR}"/*.sheep && continue
+        name="$(basename "${f%.*}")"
+        case "${f}" in
+            "${GAMES_DIR}"/*)
+                # a game disk being added right now has no .sheep for a moment
+                [ -n "$(find "${f}" -mmin -2 2>/dev/null)" ] && continue ;;
+            *)
+                # the source of a game still waiting to be added
+                ls "${INSTALL_DIR}/${name}".* >/dev/null 2>&1 && continue ;;
+        esac
+        echo "$(date): removing ${f} (its game was deleted)" >> "${LOG}" 2>/dev/null
+        rm -f "${f}"
+    done
+}
+
+if [ "${1:-}" = "--watch" ]; then
+    mkdir -p "$(dirname "${LOG}")" 2>/dev/null
+    while true; do
+        if command -v inotifywait >/dev/null 2>&1 && [ -d "${ROMS_DIR}" ]; then
+            inotifywait -qq -t 600 -e delete -e moved_from "${ROMS_DIR}" >/dev/null 2>&1
+            sleep 2
+        else
+            sleep 20
+        fi
+        cleanup_once
+    done
+else
+    cleanup_once
+fi

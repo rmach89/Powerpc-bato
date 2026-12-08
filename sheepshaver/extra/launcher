@@ -140,23 +140,8 @@ finish_added() {       # the game is in Power Macintosh: say so and return to ES
     exit 0
 }
 
-# A game deleted in ES (its .sheep file gone): remove its own disk and the
-# converted image it came from, so nothing is left behind
-cleanup_removed_games() {
-    local f name
-    for f in "${GAMES_DIR}"/*.dsk "${INSTALL_DIR}"/.converted/*; do
-        [ -f "${f}" ] || continue
-        # still used by a game, or the source of one still waiting to be added?
-        grep -qsF "${f}" "${ROMS_DIR}"/*.sheep && continue
-        name="$(basename "${f%.*}")"
-        if [[ "${f}" == "${INSTALL_DIR}"/.converted/* ]]; then
-            ls "${INSTALL_DIR}/${name}".* >/dev/null 2>&1 && continue
-        fi
-        echo "Removing ${f} (its game was deleted)"
-        rm -f "${f}"
-    done
-}
-cleanup_removed_games
+# A game deleted in ES: remove its own disk (see the cleanup script)
+"${ADDON_DIR}/cleanup" 2>/dev/null
 
 # Mac OS not set up yet? Set it up now from the CD image in the bios folder,
 # whatever was picked (fullscreen when started from ES).

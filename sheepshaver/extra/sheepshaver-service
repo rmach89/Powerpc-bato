@@ -121,11 +121,17 @@ start() {
         done
     done
 
+    # Watch for games deleted in ES, to remove their disks too
+    if [ -x "${ADDON_DIR}/cleanup" ] && ! pgrep -f "${ADDON_DIR}/cleanup --watch" >/dev/null 2>&1; then
+        setsid "${ADDON_DIR}/cleanup" --watch </dev/null >/dev/null 2>&1 &
+    fi
+
     log "SheepShaver links active."
 }
 
 stop() {
     mkdir -p "$(dirname "${LOG}")"
+    pkill -f "${ADDON_DIR}/cleanup --watch" 2>/dev/null
     if [ -d "${ROOTFS}" ]; then
         while IFS= read -r src; do
             unlink_ours "${src}" "${src#"${ROOTFS}"}"
