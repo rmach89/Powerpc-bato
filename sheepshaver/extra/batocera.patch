@@ -119,3 +119,23 @@ index 3c116e6..2a43689 100644
  				break;
  			}
  		}
+diff --git a/SheepShaver/src/Unix/main_unix.cpp b/SheepShaver/src/Unix/main_unix.cpp
+index ec185d4..60a4ae9 100644
+--- a/SheepShaver/src/Unix/main_unix.cpp
++++ b/SheepShaver/src/Unix/main_unix.cpp
+@@ -1469,8 +1469,15 @@ void Execute68kTrap(uint16 trap, M68kRegisters *r)
+  *  Quit emulator (cause return from jump_to_rom)
+  */
+ 
++// Batocera: once Mac OS has shut down, quit even if closing a thread (sound,
++// network, video) hangs, so the player is always back in ES.
++static void batocera_quit_timeout(int) { _exit(0); }
++
+ void QuitEmulator(void)
+ {
++	fprintf(stderr, "Power Mac: Mac OS has shut down, quitting\n");
++	signal(SIGALRM, batocera_quit_timeout);
++	alarm(6);
+ #if EMULATED_PPC
+ 	Quit();
+ #else

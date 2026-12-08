@@ -58,11 +58,15 @@ pick_repo_url() {
     [ -n "${REPO_URL}" ] && return
     local sha
     sha="$(wget -q -O - "https://api.github.com/repos/${REPO}/commits/main" 2>/dev/null | grep -m1 '"sha"' | cut -d'"' -f4)"
+    # The API allows 60 requests an hour; git's own ref list has no such limit
+    [ -n "${sha}" ] || sha="$(wget -q -O - "https://github.com/${REPO}.git/info/refs?service=git-upload-pack" 2>/dev/null \
+        | tr -d '\0' | grep -a -o '[0-9a-f]\{40\} refs/heads/main' | head -n1 | cut -c1-40)"
     if [ -n "${sha}" ]; then
         REPO_URL="https://raw.githubusercontent.com/${REPO}/${sha}"
         echo "Version: ${sha:0:7}"
     else
         REPO_URL="https://raw.githubusercontent.com/${REPO}/main"
+        echo "Version: latest (GitHub may still hand out an older copy for a few minutes)"
     fi
 }
 
