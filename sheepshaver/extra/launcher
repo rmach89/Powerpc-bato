@@ -289,6 +289,15 @@ fi
 
 # What Mac OS opens at startup: the game or installer, or nothing (desktop)
 if [ "${cd_boot}" != "true" ] && macimage has-system "${SYSTEM_DISK}"; then
+    # Make sure the Mac can start up from it: a blessed System Folder and boot
+    # blocks (a disk made or copied by other tools may lack them, and then the
+    # Mac shows a floppy with a question mark).
+    if ! macimage boot-check "${SYSTEM_DISK}" >/dev/null 2>&1; then
+        echo "Repairing the startup disk:"
+        if ! macimage fix-boot "${SYSTEM_DISK}"; then
+            notify "Mac OS may not start from System.dsk: $(macimage boot-check "${SYSTEM_DISK}" 2>&1 | grep -m1 PROBLEM | sed 's/PROBLEM: //')"
+        fi
+    fi
     if [ -n "${autostart}" ] && [ -z "${autostart_image}" ]; then
         volume="${autostart%%:*}"
         for image in "${SYSTEM_DISK}" "${disks[@]}" "${cdroms[@]}"; do

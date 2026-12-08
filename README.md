@@ -47,7 +47,7 @@ Pick a game in **Power Macintosh**. Mac OS boots, **opens the game by itself**, 
 **Controller:**
 - Left stick = mouse, A = click, D-pad and right stick = arrow keys, B = Return, X = Space, Y = Cmd+period, Start = Esc, Select = Tab.
 - L1/R1/L2/R2 = Cmd/Option/Ctrl/Shift.
-- **Hotkey+Select** shuts Mac OS down cleanly. **Hotkey+Start** quits at once.
+- **Hotkey+Select** shuts Mac OS down cleanly (and closes SheepShaver anyway after 20 s if Mac OS doesn't respond). **Hotkey+Start** quits at once, even when Mac OS is stuck.
 
 **Settings** (per system or per game in ES) include RAM, Mac screen resolution, integer scaling, "return to ES when the game quits", JIT, sound, **sound buffer** (Large is the default and steadiest), **audio driver** (Auto tries PulseAudio, then PipeWire, then ALSA), idle wait and boot from CD.
 
@@ -82,3 +82,13 @@ Pick a game in **Power Macintosh**. Mac OS boots, **opens the game by itself**, 
   - **Shutdown when a given program quits.** It watches Mac OS's current-program name in memory; this is how games and installers return you to ES.
 - Rebuild it with `sheepshaver/extra/build-sheepshaver.sh`. It's GPL-2.0; see `sheepshaver/extra/COPYING`.
 - To open a game at startup, `macimage.py` writes a Mac alias into Macintosh HD's Startup Items. It edits the disk with an undo log and rolls back if a change doesn't check out.
+
+## Floppy with a question mark
+
+The Mac found no disk it can start from. Run:
+
+    python3 /userdata/system/add-ons/sheepshaver/macimage.py info /userdata/saves/powermac/System.dsk
+
+The "startup check" at the end says what is wrong. The launcher repairs the two
+common cases by itself before each start: a System Folder that isn't blessed, and
+missing boot blocks (copied back from the disk's own System file).

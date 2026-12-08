@@ -7,6 +7,8 @@
   macimage.py extract-rom <image> <out>         copy the "Mac OS ROM" file out of a Mac OS CD/disk
   macimage.py check-rom <file>                  exit 0 if SheepShaver supports this ROM file
   macimage.py has-system <image>                exit 0 if the disk has an installed System Folder
+  macimage.py boot-check <image>                say why SheepShaver might not start up from a disk
+  macimage.py fix-boot <image>                  bless the System Folder and add missing boot blocks
   macimage.py volname <image>                   print the volume name
   macimage.py apps <image> [--games]            list programs: "Volume:Folder:App" per line, best first
                                                 (--games: leave out installers, updaters, read-mes;
@@ -310,7 +312,9 @@ class Catalog:
                     name=name, parent=parent, cnid=struct.unpack(">I", body[8:12])[0],
                     created=struct.unpack(">I", body[12:16])[0],
                     ftype=body[48:52], creator=body[52:56], size=dsize + rsize,
-                    data=Fork(f, base, self.block_size, dsize, dext)))
+                    data=Fork(f, base, self.block_size, dsize, dext),
+                    rsrc=Fork(f, base, self.block_size, rsize,
+                              [struct.unpack(">II", body[184 + 8 * k:192 + 8 * k]) for k in range(8)])))
 
     def _read_hfs(self):
         f, base = self.f, self.base
@@ -342,7 +346,9 @@ class Catalog:
                     name=name, parent=parent, cnid=struct.unpack(">I", body[20:24])[0],
                     created=struct.unpack(">I", body[44:48])[0],
                     ftype=body[4:8], creator=body[8:12], size=dsize + rsize,
-                    data=Fork(f, blocks_base, al_blk_size, dsize, dext)))
+                    data=Fork(f, blocks_base, al_blk_size, dsize, dext),
+                    rsrc=Fork(f, blocks_base, al_blk_size, rsize,
+                              [struct.unpack(">HH", body[86 + 4 * k:90 + 4 * k]) for k in range(3)])))
 
     def path_of(self, entry):
         parts, parent, guard = [entry.name], entry.parent, 0
@@ -593,6 +599,7 @@ def info(path):
                         pm[48:80].split(b"\0")[0].decode("mac_roman"), start, count))
         vols = find_volumes(f)
         print("volumes found: %s" % vols)
+        print("SheepShaver looks for the volume at offset %d" % sheepshaver_volume_offset(f))
         for base, kind in vols:
             try:
                 cat = Catalog(f, base, kind)
@@ -604,6 +611,149 @@ def info(path):
             for e in cat.files:
                 if "rom" in e.name.lower() or e.name in ("System", "Finder"):
                     print("    %s  (%d bytes, type %r)" % (cat.path_of(e), e.size, e.ftype))
+    print("startup check:")
+    try:
+        problems, notes = boot_check(path)
+    except (ImageError, struct.error, IndexError, StopIteration) as e:
+        problems, notes = ["check failed: %s" % e], []
+    for n in notes:
+        print("  " + n)
+    for p in problems:
+        print("  PROBLEM: " + p)
+    if not problems:
+        print("  looks bootable")
+
+
+# ---------------------------------------------------------------- startup disk check
+
+def sheepshaver_volume_offset(f):
+    """Where SheepShaver itself looks for the volume (disk.cpp find_hfs_partition):
+    the first partition map entry whose type is exactly "Apple_HFS", else byte 0."""
+    for i in range(64):
+        f.seek(i * SECTOR)
+        pm = f.read(SECTOR)
+        if len(pm) < SECTOR:
+            break
+        if pm[:2] == b"PM" and pm[48:80].split(b"\0")[0] == b"Apple_HFS":
+            return struct.unpack(">I", pm[8:12])[0] << 9
+    return 0
+
+
+def get_resource(fork_data, rtype, rid):
+    if len(fork_data) < 16:
+        return None
+    data_off, map_off = struct.unpack(">II", fork_data[0:8])
+    m = fork_data[map_off:]
+    type_list = struct.unpack(">H", m[24:26])[0]
+    tl = m[type_list:]
+    ntypes = struct.unpack(">h", tl[0:2])[0] + 1
+    for t in range(ntypes):
+        ty, n, ref = struct.unpack(">4shH", tl[2 + 8 * t:10 + 8 * t])
+        if ty != rtype:
+            continue
+        for r in range(n + 1):
+            ent = tl[ref + 12 * r:ref + 12 * (r + 1)]
+            if struct.unpack(">h", ent[0:2])[0] == rid:
+                off = struct.unpack(">I", b"\0" + ent[5:8])[0]
+                start = data_off + off
+                ln = struct.unpack(">I", fork_data[start:start + 4])[0]
+                return fork_data[start + 4:start + 4 + ln]
+    return None
+
+
+def boot_check(path, fix=False):
+    """Check what SheepShaver will try to start up from. Returns a list of problems
+    left over (empty = should boot). With fix=True, bless the System Folder and
+    write missing boot blocks (copied from the disk's own System file)."""
+    problems, notes = [], []
+    with open(path, "r+b" if fix else "rb") as f:
+        base = sheepshaver_volume_offset(f)
+        f.seek(base + 1024)
+        sig = f.read(2)
+        if sig not in (b"BD", b"H+", b"HX"):
+            vols = find_volumes(f)
+            problems.append("SheepShaver finds no Mac volume where it looks (offset %d)%s" % (
+                base, "; a volume exists at %s - the partition type may not be exactly Apple_HFS" % vols if vols else ""))
+            return problems, notes
+        if sig == b"HX":
+            problems.append("the volume is case-sensitive HFSX, which Mac OS 9 cannot start from")
+            return problems, notes
+        # the inner HFS+ volume of a wrapper, or the volume itself
+        inner = [v for v in find_volumes(f) if v[0] >= base]
+        if not inner:
+            problems.append("could not read the volume")
+            return problems, notes
+        cbase, kind = inner[0]
+        cat = Catalog(f, cbase, kind)
+        notes.append('volume "%s" (%s%s)' % (cat.volume_name, kind, ", HFS wrapper" if cbase != base else ""))
+        sys_folder = None
+        for cnid, folder in cat.folders.items():
+            names = {e.name for e in cat.files if e.parent == cnid}
+            if "System" in names and "Finder" in names:
+                if sys_folder is None or cnid == cat.blessed:
+                    sys_folder = cnid
+        if sys_folder is None:
+            problems.append("no folder holds both a System file and a Finder")
+            return problems, notes
+        notes.append("System Folder: %s (folder id %d)" % (cat.folders[sys_folder].name, sys_folder))
+        system = next(e for e in cat.files if e.parent == sys_folder and e.name == "System")
+
+        if cat.blessed != sys_folder:
+            if fix:
+                if kind == "hfsplus":
+                    f.seek(cbase + 1024)
+                    vh = bytearray(f.read(512))
+                    struct.pack_into(">I", vh, 80, sys_folder)
+                    total = struct.unpack(">I", vh[44:48])[0] * struct.unpack(">I", vh[40:44])[0]
+                    f.seek(cbase + 1024)
+                    f.write(vh)
+                    f.seek(cbase + total - 1024)
+                    if f.read(2) in (b"H+", b"HX"):
+                        f.seek(cbase + total - 1024)
+                        f.write(vh)
+                if cbase != base or kind == "hfs":
+                    # the HFS (wrapper) MDB carries the blessed folder too for HFS
+                    if kind == "hfs":
+                        f.seek(base + 1024)
+                        mdb = bytearray(f.read(512))
+                        struct.pack_into(">I", mdb, 92, sys_folder)
+                        f.seek(base + 1024)
+                        f.write(mdb)
+                        # alternate MDB, second-to-last sector of the volume
+                        nblk = struct.unpack(">H", mdb[18:20])[0]
+                        ablk = struct.unpack(">I", mdb[20:24])[0]
+                        alst = struct.unpack(">H", mdb[28:30])[0]
+                        alt = base + alst * SECTOR + nblk * ablk
+                        for off in (alt, alt + SECTOR):
+                            f.seek(off)
+                            if f.read(2) == b"BD":
+                                f.seek(off)
+                                f.write(mdb)
+                                break
+                notes.append("fixed: System Folder was not blessed (was %d, now %d)" % (cat.blessed, sys_folder))
+            else:
+                problems.append("the System Folder is not blessed (blessed id %d, System Folder id %d)" % (cat.blessed, sys_folder))
+
+        f.seek(base)
+        if f.read(2) != b"LK":
+            boot = None
+            try:
+                boot = get_resource(system.rsrc.read_all(), b"boot", 1)
+            except (ImageError, struct.error, IndexError):
+                boot = None
+            if fix and boot and len(boot) >= 1024 and boot[:2] == b"LK":
+                f.seek(base)
+                f.write(boot[:1024])
+                if cbase != base:
+                    f.seek(cbase)
+                    if f.read(2) != b"LK":
+                        f.seek(cbase)
+                        f.write(boot[:1024])
+                notes.append("fixed: wrote the boot blocks from the System file")
+            else:
+                problems.append("the disk has no boot blocks%s" % (
+                    "" if boot else " (and the System file has no boot resource to copy them from)"))
+    return problems, notes
 
 
 def kind_of(path):
@@ -1145,6 +1295,16 @@ def main(argv):
             return 0 if ok else 1
         elif cmd == "has-system":
             return 0 if has_system(args[0]) else 1
+        elif cmd in ("boot-check", "fix-boot"):
+            problems, notes = boot_check(args[0], fix=(cmd == "fix-boot"))
+            for n in notes:
+                if n:
+                    print(n)
+            for p in problems:
+                print("PROBLEM: %s" % p)
+            if not problems:
+                print("startup disk looks bootable")
+            return 1 if problems else 0
         elif cmd == "volname":
             print(first_catalog(args[0]).volume_name)
         elif cmd == "apps":

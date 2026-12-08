@@ -6,8 +6,17 @@
                 "select"
             ],
             "type": "exec",
-            "target": "pkill -USR1 -f /userdata/system/add-ons/sheepshaver/SheepShaver",
+            "target": "/userdata/system/add-ons/sheepshaver/quit clean",
             "description": "Shut down Mac OS cleanly and exit"
+        },
+        {
+            "trigger": [
+                "hotkey",
+                "start"
+            ],
+            "type": "exec",
+            "target": "/userdata/system/add-ons/sheepshaver/quit",
+            "description": "Exit right away"
         },
         {
             "trigger": "joystick1",

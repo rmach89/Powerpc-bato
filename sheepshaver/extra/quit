@@ -1,0 +1,24 @@
+#!/bin/bash
+# Close SheepShaver from the controller, even when Mac OS is stuck (for
+# example on the "no startup disk" floppy screen).
+#   quit         Hotkey+Start: close now
+#   quit clean   Hotkey+Select: shut Mac OS down first, close anyway after 20 s
+BIN="/userdata/system/add-ons/sheepshaver/SheepShaver"
+
+running() { pgrep -f "^${BIN}" >/dev/null 2>&1; }
+wait_gone() {  # wait_gone <half seconds>
+    local i
+    for ((i = 0; i < $1; i++)); do
+        running || exit 0
+        sleep 0.5
+    done
+}
+
+running || exit 0
+if [ "${1:-}" = "clean" ]; then
+    pkill -USR1 -f "^${BIN}"
+    wait_gone 40
+fi
+pkill -TERM -f "^${BIN}"
+wait_gone 6
+pkill -KILL -f "^${BIN}"
