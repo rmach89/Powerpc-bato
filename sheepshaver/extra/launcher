@@ -449,12 +449,14 @@ fi
 # for SDL here; SDL takes the first of the list that works.
 audio_driver="$(conf_get sheepshaver_audio_driver auto)"
 if [ "${audio_driver}" = "auto" ]; then
-    export SDL_AUDIODRIVER="pulseaudio,pipewire,alsa"
+    # Let SDL pick its best working driver itself, as other Batocera apps do
+    # (a forced driver list fails outright on some SDL builds)
+    unset SDL_AUDIODRIVER
 else
     export SDL_AUDIODRIVER="${audio_driver}"
 fi
 
-echo "Sound: SDL_AUDIODRIVER=${SDL_AUDIODRIVER} PULSE_SERVER=${PULSE_SERVER:-none} XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR}"
+echo "Sound: SDL_AUDIODRIVER=${SDL_AUDIODRIVER:-SDL default} PULSE_SERVER=${PULSE_SERVER:-none} XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR}"
 export SHEEPSHAVER_EXIT_APP="${exit_app}"
 command -v unclutter-remote >/dev/null 2>&1 && unclutter-remote -s
 
