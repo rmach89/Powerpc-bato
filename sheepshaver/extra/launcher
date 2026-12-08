@@ -125,18 +125,11 @@ write_sheep() {        # write_sheep <name>: the game's entry in Power Macintosh
         [ -n "${autostart}" ] && echo "autostart ${autostart}"
     } > "${sheep}"
     echo "Made ${sheep}"
-    # Box art and details in the background: LaunchBox (free), then MobyGames
-    # if you have a key. Detached (setsid), so it keeps going after the launcher
-    # returns to ES; ES reloads its lists when it is done, so the art shows.
-    setsid bash -c '
-        echo "== $(date): scraping $1"
-        python3 "$2/launchbox.py" scrape "$1"
-        if grep -qE "^[[:space:]]*api_key[[:space:]]*=[[:space:]]*[^[:space:]]" /userdata/system/configs/sheepshaver/mobygames.conf 2>/dev/null; then
-            python3 "$2/mobygames.py" scrape "$1"
-        fi
-        sleep 2
-        curl -s -m 10 http://127.0.0.1:1234/reloadgames >/dev/null 2>&1
-    ' _ "$(basename "${sheep}")" "${ADDON_DIR}" </dev/null >> /userdata/system/logs/sheepshaver-scrape.log 2>&1 &
+    # Box art and details in the background, from every source in turn (Mac
+    # art first; see the scrape script). Detached (setsid) so it keeps going
+    # after the launcher returns to ES; ES reloads its lists when it is done.
+    setsid bash -c 'echo "== $(date): scraping $1"; "$2/scrape" "$1"' _ "$(basename "${sheep}")" "${ADDON_DIR}" \
+        </dev/null >> /userdata/system/logs/sheepshaver-scrape.log 2>&1 &
 }
 
 finish_added() {       # the game is in Power Macintosh: say so and return to ES

@@ -237,6 +237,15 @@ def set_field(game, tag, value, force):
     node.text = str(value)
 
 
+def set_image(game, value, force):
+    """The game's main image: like set_field, but a box replaces a screenshot
+    an earlier source put there when it had no box art."""
+    cur = game.findtext("image") or ""
+    if cur and re.search(r"-(screenshot|titleshot|fanart)\.", cur) and value and not re.search(r"-(screenshot|titleshot|fanart)\.", value):
+        force = True
+    set_field(game, "image", value, force)
+
+
 def reload_es():
     try:
         urllib.request.urlopen("http://127.0.0.1:1234/reloadgames", timeout=5).read()
@@ -380,7 +389,7 @@ def scrape_one(moby, tree, filename, conf, force):
     set_field(game_node, "genre", ", ".join(g for g in genres if g), force)
     if game.get("moby_score"):
         set_field(game_node, "rating", "%.2f" % (float(game["moby_score"]) / 10.0), force)
-    set_field(game_node, "image", rel(image_choice or media.get("screenshot")), force)
+    set_image(game_node, rel(image_choice or media.get("screenshot")), force)
     set_field(game_node, "thumbnail", rel(media.get("front")), force)
     set_field(game_node, "boxart", rel(media.get("box3d")), force)
     set_field(game_node, "boxback", rel(media.get("back")), force)

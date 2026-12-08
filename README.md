@@ -54,14 +54,17 @@ Pick a game in **Power Macintosh**. Mac OS boots, **opens the game by itself**, 
 
 ## Art
 
-- **LaunchBox Games Database** (free, no account, used by default): newly added games get their art automatically. **F1 > Power Mac Scraper** scrapes everything. Each game gets:
-  - front, back and disc scans
-  - screenshots, a clear logo, description, date, developer, publisher, genre and rating
-  - a **3D box** rendered from the front, spine and back scans. When a game has no spine scan, the spine is made from the cover.
-  It downloads LaunchBox's public database once a month and keeps only the Mac games from it. If it picks the wrong game, add `launchbox <id>` to the game's `.sheep` file; the id is the number in the game's gamesdb.launchbox-app.com address.
-- **MobyGames** (optional, needs your own API key): **F1 > Power Mac Scraper** asks for it (or put it in `/userdata/system/configs/sheepshaver/mobygames.conf`) and then also checks MobyGames for games LaunchBox doesn't have.
-- **ES's built-in scrapers:** ScreenScraper has little classic Mac art. TheGamesDB (Batocera's Mac OS platform) is worth a try.
-- System logos for themes that use `art/logos/<system>.png`, such as Carbon, are linked in automatically.
+**F1 > Power Mac Scraper** (and every newly added game, automatically) tries Mac art first, from every source, then other platforms' art for games still without any:
+
+1. **LaunchBox Games Database**, Mac list (free, no account)
+2. **MobyGames**, Mac releases (free API key)
+3. **IGDB**, Mac releases (free Twitch app: Client ID + Client Secret from dev.twitch.tv)
+4. **Macintosh Garden** (no key)
+5. **SteamGridDB**: covers for games still without one, and logos and backgrounds (free API key)
+6. **LaunchBox**, other platforms (Windows, Linux, DOS)
+7. **IGDB**, other platforms
+
+Sources that need a key ask for it once when the scraper runs in its window, check it, and keep it (asked again only if the service rejects it; `scrape --new-key` to change them). A source without a key is skipped. Each game gets its front cover, a 3D box, back cover, screenshot, background, logo and details where the source has them.
 
 ## Where things live
 

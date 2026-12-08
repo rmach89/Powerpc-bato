@@ -249,6 +249,9 @@ def ext_of(name):
 
 # ---------------------------------------------------------------- scraping one game
 
+MODE = "all"        # "mac": Mac entries only, "other": other platforms only
+
+
 def scrape_one(games, tree, filename, conf, force):
     full = os.path.join(mg.ROMS, filename)
     node = mg.entry_for(tree, filename, create=False)
@@ -262,9 +265,14 @@ def scrape_one(games, tree, filename, conf, force):
     else:
         # the Mac entry first; then the same game for another platform (a
         # closer match is needed there, so a different game isn't picked)
-        game = best_match(name, games) or best_match(name, OTHERS, 0.95)
+        game = None
+        if MODE in ("all", "mac"):
+            game = best_match(name, games)
+        if not game and MODE in ("all", "other"):
+            game = best_match(name, OTHERS, 0.95)
     if not game:
-        print("%s: \"%s\" not found in LaunchBox. Add \"launchbox <id>\" to its .sheep file to pick it." % (filename, name))
+        where = {"mac": " (Mac list)", "other": " (other platforms)"}.get(MODE, "")
+        print("%s: \"%s\" not found in LaunchBox%s." % (filename, name, where))
         return False
     where = "" if game.get("platform") in PLATFORMS or not game.get("platform") else ", %s entry" % game["platform"]
     print("%s: %s (LaunchBox %s%s)" % (filename, game["name"], game["id"], where))
@@ -328,7 +336,7 @@ def scrape_one(games, tree, filename, conf, force):
     mg.set_field(node, "genre", genres, force_fields)
     mg.set_field(node, "players", game.get("players"), force_fields)
     mg.set_field(node, "rating", rating, force_fields)
-    mg.set_field(node, "image", rel(shown or media.get("screenshot")), force_fields)
+    mg.set_image(node, rel(shown or media.get("screenshot")), force_fields)
     mg.set_field(node, "thumbnail", rel(media.get("front")), force_fields)
     mg.set_field(node, "boxart", rel(media.get("box3d")), force_fields)
     mg.set_field(node, "boxback", rel(media.get("back")), force_fields)
@@ -342,6 +350,8 @@ def scrape_one(games, tree, filename, conf, force):
 
 
 def scrape(args):
+    global MODE
+    MODE = "mac" if "--mac-only" in args else ("other" if "--other-only" in args else "all")
     force = "--force" in args
     refresh = "--refresh" in args
     names = [a for a in args if not a.startswith("--")]

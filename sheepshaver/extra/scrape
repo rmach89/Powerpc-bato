@@ -1,81 +1,160 @@
 #!/bin/bash
 # Power Mac Scraper: box art, 3D boxes and game info for Power Macintosh games.
-# LaunchBox Games Database first (free, no account); then MobyGames fills in
-# games LaunchBox doesn't know, if you have put a MobyGames API key in
-# /userdata/system/configs/sheepshaver/mobygames.conf. Games that already
-# have art are skipped; pass --force to redo them.
-ADDON_DIR="/userdata/system/add-ons/sheepshaver"
-CONF="/userdata/system/configs/sheepshaver/mobygames.conf"
+#
+# Mac art first, from every source, then other platforms' art for games that
+# still have none:
+#   1. LaunchBox Games Database, Mac list       (free, no key)
+#   2. MobyGames, Mac releases                  (free API key)
+#   3. IGDB, Mac releases                       (free Twitch app id + secret)
+#   4. Macintosh Garden                         (no key)
+#   5. SteamGridDB: covers, logos, backgrounds  (free API key)
+#   6. LaunchBox, other platforms (Windows...)
+#   7. IGDB, other platforms
+# A source that needs a key asks for it once (when run in a window) and keeps
+# it; one left without a key is skipped. Games that already have box art are
+# skipped; --force redoes them, --new-key asks for every key again.
+#
+#   scrape [--force] [--new-key] [game.sheep ...]
+ADDON_DIR="${SHEEPSHAVER_ADDON_DIR:-/userdata/system/add-ons/sheepshaver}"
+CONF_DIR="${SHEEPSHAVER_CONF_DIR:-/userdata/system/configs/sheepshaver}"
+MOBY_CONF="${CONF_DIR}/mobygames.conf"
+IGDB_CONF="${CONF_DIR}/igdb.conf"
+SGDB_CONF="${CONF_DIR}/steamgriddb.conf"
 
-current_key() { sed -n 's/^[[:space:]]*api_key[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p' "${CONF}" 2>/dev/null | tail -n1; }
+conf_value() { sed -n "s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p" "$1" 2>/dev/null | tail -n1; }
 
-save_key() {
-    [ -f "${CONF}" ] || SHEEPSHAVER_MOBY_CONF="${CONF}" python3 -c "import sys; sys.path.insert(0, '${ADDON_DIR}'); import mobygames; mobygames.write_default_conf()"
-    if grep -q '^[[:space:]]*api_key[[:space:]]*=' "${CONF}"; then
-        sed -i "s|^[[:space:]]*api_key[[:space:]]*=.*|api_key=$1|" "${CONF}"
+conf_set() {    # conf_set <file> <key> <value>
+    mkdir -p "$(dirname "$1")"
+    touch "$1"
+    if grep -q "^[[:space:]]*$2[[:space:]]*=" "$1"; then
+        sed -i "s|^[[:space:]]*$2[[:space:]]*=.*|$2=$3|" "$1"
     else
-        echo "api_key=$1" >> "${CONF}"
+        echo "$2=$3" >> "$1"
     fi
 }
 
-# ask_key: read a key (30 s); saves it if MobyGames accepts it
-ask_key() {
-    local new_key
-    printf 'Type your MobyGames API key, or press Enter to skip: '
-    if ! read -r -t 30 new_key; then echo; return 1; fi
-    new_key="$(printf '%s' "${new_key}" | tr -d '[:space:]')"
-    [ -n "${new_key}" ] || return 1
-    if ! [[ "${new_key}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
-        echo "That doesn't look like an API key."
-        return 2
+read_value() {  # read_value <prompt> -> REPLY (30 s; empty = skip)
+    printf '%s' "$1"
+    if ! read -r -t 30 REPLY; then echo; REPLY=""; fi
+    REPLY="$(printf '%s' "${REPLY}" | tr -d '[:space:]')"
+    if [ -n "${REPLY}" ] && ! [[ "${REPLY}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+        echo "That doesn't look like a key; skipped."
+        REPLY=""
     fi
-    python3 "${ADDON_DIR}/mobygames.py" check-key "${new_key}"
-    case $? in
-        3) echo "MobyGames says that key is invalid; not saved."; return 2 ;;
-        4) echo "(MobyGames can't be reached to check it right now; saving it anyway.)" ;;
+}
+
+# check <exit status of a key check> <what>: 0 ok, 1 refused (ask again), 2 unknown
+verdict() {
+    case "$1" in
+        0) return 0 ;;
+        3) echo "$2 says that is invalid."; return 1 ;;
+        *) echo "($2 can't be reached to check it right now; keeping it.)"; return 0 ;;
     esac
-    save_key "${new_key}"
-    echo "Saved; it will be used from now on."
 }
 
-# The key is asked for once and kept. It is asked for again only if MobyGames
-# says the saved key is invalid (or with "scrape --new-key").
-new_key_wanted=false
+new_keys=false
 args=()
 for a in "$@"; do
-    if [ "${a}" = "--new-key" ]; then new_key_wanted=true; else args+=("${a}"); fi
+    if [ "${a}" = "--new-key" ]; then new_keys=true; else args+=("${a}"); fi
 done
 set -- "${args[@]}"
+
+# Keys, asked for once and kept; asked again only if the service refuses them
 if [ -t 0 ]; then
-    key="$(current_key)"
-    need=false
-    if [ -z "${key}" ] || [ "${new_key_wanted}" = "true" ]; then
-        need=true
-        echo "MobyGames adds art for games LaunchBox doesn't have. It needs your free API key"
-        echo "(mobygames.com > sign in > your profile > API). It is asked for once and kept."
-    else
-        python3 "${ADDON_DIR}/mobygames.py" check-key "${key}"
-        if [ $? -eq 3 ]; then
-            need=true
-            echo "MobyGames says your saved API key (...${key: -4}) is invalid. Enter a new one."
-        else
-            echo "Using your saved MobyGames API key (...${key: -4})."
-        fi
+    # MobyGames
+    key="$(conf_value "${MOBY_CONF}" api_key)"
+    ok=false
+    if [ -n "${key}" ] && [ "${new_keys}" = "false" ]; then
+        python3 "${ADDON_DIR}/mobygames.py" check-key "${key}"; verdict $? "MobyGames" && ok=true
     fi
-    if [ "${need}" = "true" ]; then
+    if [ "${ok}" = "false" ]; then
+        echo "MobyGames: free API key from mobygames.com > sign in > your profile > API."
         for try in 1 2 3; do
-            ask_key; [ $? -eq 2 ] || break
+            read_value "MobyGames API key (Enter to skip): "
+            [ -n "${REPLY}" ] || break
+            python3 "${ADDON_DIR}/mobygames.py" check-key "${REPLY}"
+            if verdict $? "MobyGames"; then
+                [ -f "${MOBY_CONF}" ] || SHEEPSHAVER_MOBY_CONF="${MOBY_CONF}" python3 -c "import sys; sys.path.insert(0, '${ADDON_DIR}'); import mobygames; mobygames.write_default_conf()"
+                conf_set "${MOBY_CONF}" api_key "${REPLY}"; echo "Saved."; break
+            fi
         done
+        echo
     fi
-    echo
+
+    # IGDB
+    cid="$(conf_value "${IGDB_CONF}" client_id)"; secret="$(conf_value "${IGDB_CONF}" client_secret)"
+    ok=false
+    if [ -n "${cid}" ] && [ -n "${secret}" ] && [ "${new_keys}" = "false" ]; then
+        python3 "${ADDON_DIR}/artsources.py" check-igdb "${cid}" "${secret}"; verdict $? "IGDB" && ok=true
+    fi
+    if [ "${ok}" = "false" ]; then
+        echo "IGDB: free Twitch app from dev.twitch.tv > Your Console > Applications > Register"
+        echo "(any name, OAuth redirect http://localhost, category Application Integration)."
+        for try in 1 2 3; do
+            read_value "IGDB Client ID (Enter to skip): "
+            [ -n "${REPLY}" ] || break
+            cid="${REPLY}"
+            read_value "IGDB Client Secret: "
+            [ -n "${REPLY}" ] || break
+            python3 "${ADDON_DIR}/artsources.py" check-igdb "${cid}" "${REPLY}"
+            if verdict $? "IGDB"; then
+                conf_set "${IGDB_CONF}" client_id "${cid}"; conf_set "${IGDB_CONF}" client_secret "${REPLY}"
+                echo "Saved."; break
+            fi
+        done
+        echo
+    fi
+
+    # SteamGridDB
+    key="$(conf_value "${SGDB_CONF}" api_key)"
+    ok=false
+    if [ -n "${key}" ] && [ "${new_keys}" = "false" ]; then
+        python3 "${ADDON_DIR}/artsources.py" check-steamgriddb "${key}"; verdict $? "SteamGridDB" && ok=true
+    fi
+    if [ "${ok}" = "false" ]; then
+        echo "SteamGridDB: free API key from steamgriddb.com > sign in > Preferences > API."
+        for try in 1 2 3; do
+            read_value "SteamGridDB API key (Enter to skip): "
+            [ -n "${REPLY}" ] || break
+            python3 "${ADDON_DIR}/artsources.py" check-steamgriddb "${REPLY}"
+            if verdict $? "SteamGridDB"; then conf_set "${SGDB_CONF}" api_key "${REPLY}"; echo "Saved."; break; fi
+        done
+        echo
+    fi
 fi
 
-echo "== LaunchBox Games Database =="
-python3 "${ADDON_DIR}/launchbox.py" scrape "$@"
-echo
-if grep -qE '^[[:space:]]*api_key[[:space:]]*=[[:space:]]*[^[:space:]]' "${CONF}" 2>/dev/null; then
-    echo "== MobyGames (for games LaunchBox didn't have) =="
+has_moby() { [ -n "$(conf_value "${MOBY_CONF}" api_key)" ]; }
+has_igdb() { [ -n "$(conf_value "${IGDB_CONF}" client_id)" ] && [ -n "$(conf_value "${IGDB_CONF}" client_secret)" ]; }
+has_sgdb() { [ -n "$(conf_value "${SGDB_CONF}" api_key)" ]; }
+
+echo "== 1. LaunchBox (Mac) =="
+python3 "${ADDON_DIR}/launchbox.py" scrape --mac-only "$@"
+if has_moby; then
+    echo; echo "== 2. MobyGames (Mac) =="
     python3 "${ADDON_DIR}/mobygames.py" scrape "$@"
 else
-    echo "(MobyGames skipped: no API key in ${CONF})"
+    echo; echo "(2. MobyGames skipped: no API key)"
 fi
+if has_igdb; then
+    echo; echo "== 3. IGDB (Mac) =="
+    python3 "${ADDON_DIR}/artsources.py" igdb --mac-only "$@"
+else
+    echo; echo "(3. IGDB skipped: no client id / secret)"
+fi
+echo; echo "== 4. Macintosh Garden =="
+python3 "${ADDON_DIR}/artsources.py" garden "$@"
+if has_sgdb; then
+    echo; echo "== 5. SteamGridDB (covers, logos, backgrounds) =="
+    python3 "${ADDON_DIR}/artsources.py" steamgriddb "$@"
+else
+    echo; echo "(5. SteamGridDB skipped: no API key)"
+fi
+echo; echo "== 6. LaunchBox (other platforms, for games still without art) =="
+python3 "${ADDON_DIR}/launchbox.py" scrape --other-only "$@"
+if has_igdb; then
+    echo; echo "== 7. IGDB (other platforms) =="
+    python3 "${ADDON_DIR}/artsources.py" igdb --other-only "$@"
+fi
+
+curl -s -m 10 http://127.0.0.1:1234/reloadgames >/dev/null 2>&1
+echo; echo "All done."
