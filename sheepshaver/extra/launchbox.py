@@ -38,6 +38,15 @@ METADATA_URL = os.environ.get("LAUNCHBOX_METADATA_URL", "https://gamesdb.launchb
 IMAGES_URL = os.environ.get("LAUNCHBOX_IMAGES_URL", "https://images.launchbox-app.com/")
 PLATFORMS = {"Apple Mac OS", "Apple Macintosh", "Macintosh"}
 INDEX = os.path.join(DATA_DIR, "mac-games.json")
+# A Mac game LaunchBox only lists for another platform (Bugdom, say, is only
+# under Windows there) still gets its box art from that entry
+FALLBACK_PLATFORMS = {"Windows", "Linux", "Windows 3.X", "MS-DOS"}
+OTHER_INDEX = os.path.join(DATA_DIR, "other-games.json")
+KEEP_IMAGES = {"Box - Front", "Box - Front - Reconstructed", "Fanart - Box - Front", "Box - Back",
+               "Box - Back - Reconstructed", "Fanart - Box - Back", "Box - Spine", "Disc", "Fanart - Disc",
+               "Box - 3D", "Screenshot - Game Title", "Screenshot - Gameplay", "Screenshot",
+               "Fanart - Background", "Screenshot - Game Select", "Clear Logo"}
+OTHERS = {}
 MAX_AGE = 30 * 86400
 REGION_ORDER = ["north america", "united states", "", "world", "canada", "united kingdom",
                 "europe", "australia", "germany", "france", "japan"]
@@ -115,15 +124,17 @@ def top_level(f):
 def build_index(zip_path):
     """Two streaming passes over Metadata.xml: Mac games, then their names and images."""
     print("Reading the LaunchBox database for Mac games (a minute or two)...")
-    games = {}
+    games, others = {}, {}
     with zipfile.ZipFile(zip_path) as zf:
         member = metadata_xml(zf)
         with zf.open(member) as f:
             for el in top_level(f):
-                if el.tag == "Game" and text(el, "Platform") in PLATFORMS:
+                platform = text(el, "Platform") if el.tag == "Game" else None
+                if platform in PLATFORMS or platform in FALLBACK_PLATFORMS:
                     gid = text(el, "DatabaseID")
                     if gid:
-                        games[gid] = {
+                        (games if platform in PLATFORMS else others)[gid] = {
+                            "platform": platform,
                             "id": gid, "name": text(el, "Name"), "alt": [],
                             "date": text(el, "ReleaseDate") or text(el, "ReleaseYear"),
                             "overview": text(el, "Overview"),
@@ -139,26 +150,41 @@ def build_index(zip_path):
         with zf.open(member) as f:
             for el in top_level(f):
                 if el.tag == "GameAlternateName":
-                    g = games.get(text(el, "DatabaseID"))
+                    gid = text(el, "DatabaseID")
+                    g = games.get(gid) or others.get(gid)
                     if g and text(el, "AlternateName"):
                         g["alt"].append(text(el, "AlternateName"))
                 elif el.tag == "GameImage":
-                    g = games.get(text(el, "DatabaseID"))
+                    gid = text(el, "DatabaseID")
+                    g = games.get(gid)
+                    if g is None:
+                        g = others.get(gid)
+                        if g is not None and text(el, "Type") not in KEEP_IMAGES:
+                            continue
                     if g and text(el, "FileName"):
                         g["images"].append([text(el, "Type"), text(el, "Region"), text(el, "FileName")])
     with_art = sum(1 for g in games.values() if g["images"])
     print("  %d Mac games, %d with images." % (len(games), with_art))
-    tmp = INDEX + ".part"
-    with open(tmp, "w") as f:
-        json.dump(games, f)
-    os.replace(tmp, INDEX)
+    others = {k: g for k, g in others.items() if g["images"]}      # only useful with art
+    print("  %d games for other platforms with images, used when a Mac game isn't listed." % len(others))
+    for path, data in ((OTHER_INDEX, others), (INDEX, games)):
+        tmp = path + ".part"
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    OTHERS.clear()
+    OTHERS.update(others)
     return games
 
 
 def load_index(refresh=False):
     zip_path = os.path.join(DATA_DIR, "Metadata.zip")
-    fresh = os.path.exists(INDEX) and time.time() - os.path.getmtime(INDEX) < MAX_AGE
+    fresh = (os.path.exists(INDEX) and os.path.exists(OTHER_INDEX)
+             and time.time() - os.path.getmtime(INDEX) < MAX_AGE)
     if fresh and not refresh:
+        with open(OTHER_INDEX) as f:
+            OTHERS.clear()
+            OTHERS.update(json.load(f))
         with open(INDEX) as f:
             return json.load(f)
     if refresh or not os.path.exists(zip_path) or time.time() - os.path.getmtime(zip_path) > MAX_AGE:
@@ -173,7 +199,7 @@ def load_index(refresh=False):
 
 # ---------------------------------------------------------------- matching
 
-def best_match(name, games):
+def best_match(name, games, threshold=0.86):
     want = mg.norm(name)
     if not want:
         return None
@@ -186,7 +212,7 @@ def best_match(name, games):
             score = 2.0 if t == want else difflib.SequenceMatcher(None, want, t).ratio()
             if score > best_score:
                 best, best_score = g, score
-    return best if best_score >= 0.86 else None
+    return best if best_score >= threshold else None
 
 
 def sheep_id(path):
@@ -231,11 +257,17 @@ def scrape_one(games, tree, filename, conf, force):
         return False
     name = mg.clean_title((node.findtext("name") if node is not None else None) or os.path.splitext(filename)[0])
     gid = sheep_id(full)
-    game = games.get(gid) if gid else best_match(name, games)
+    if gid:
+        game = games.get(gid) or OTHERS.get(gid)
+    else:
+        # the Mac entry first; then the same game for another platform (a
+        # closer match is needed there, so a different game isn't picked)
+        game = best_match(name, games) or best_match(name, OTHERS, 0.95)
     if not game:
         print("%s: \"%s\" not found in LaunchBox. Add \"launchbox <id>\" to its .sheep file to pick it." % (filename, name))
         return False
-    print("%s: %s (LaunchBox %s)" % (filename, game["name"], game["id"]))
+    where = "" if game.get("platform") in PLATFORMS or not game.get("platform") else ", %s entry" % game["platform"]
+    print("%s: %s (LaunchBox %s%s)" % (filename, game["name"], game["id"], where))
     if node is None:
         node = mg.entry_for(tree, filename)
 
