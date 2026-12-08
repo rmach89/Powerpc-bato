@@ -59,7 +59,7 @@ Pick a game in **Power Macintosh**. Mac OS boots, **opens the game by itself**, 
   - screenshots, a clear logo, description, date, developer, publisher, genre and rating
   - a **3D box** rendered from the front, spine and back scans. When a game has no spine scan, the spine is made from the cover.
   It downloads LaunchBox's public database once a month and keeps only the Mac games from it. If it picks the wrong game, add `launchbox <id>` to the game's `.sheep` file; the id is the number in the game's gamesdb.launchbox-app.com address.
-- **MobyGames** (optional, needs your own API key): put it in `/userdata/system/configs/sheepshaver/mobygames.conf` and **F1 > Power Mac Scraper** also checks MobyGames for games LaunchBox doesn't have.
+- **MobyGames** (optional, needs your own API key): **F1 > Power Mac Scraper** asks for it (or put it in `/userdata/system/configs/sheepshaver/mobygames.conf`) and then also checks MobyGames for games LaunchBox doesn't have.
 - **ES's built-in scrapers:** ScreenScraper has little classic Mac art. TheGamesDB (Batocera's Mac OS platform) is worth a try.
 - System logos for themes that use `art/logos/<system>.png`, such as Carbon, are linked in automatically.
 

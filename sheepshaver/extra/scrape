@@ -7,6 +7,39 @@
 ADDON_DIR="/userdata/system/add-ons/sheepshaver"
 CONF="/userdata/system/configs/sheepshaver/mobygames.conf"
 
+current_key() { sed -n 's/^[[:space:]]*api_key[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p' "${CONF}" 2>/dev/null | tail -n1; }
+
+# Ask for a MobyGames API key (when run in a window; 30 s, then go on without)
+if [ -t 0 ]; then
+    key="$(current_key)"
+    echo "MobyGames adds art for games LaunchBox doesn't have. It needs your free API key"
+    echo "(mobygames.com > sign in > your profile > API)."
+    if [ -n "${key}" ]; then
+        printf 'Key in use: ...%s. Type a new key, or press Enter to keep it: ' "${key: -4}"
+    else
+        printf 'Type your MobyGames API key, or press Enter to skip: '
+    fi
+    if read -r -t 30 new_key; then
+        new_key="$(printf '%s' "${new_key}" | tr -d '[:space:]')"
+        if [ -n "${new_key}" ]; then
+            if [[ "${new_key}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+                [ -f "${CONF}" ] || SHEEPSHAVER_MOBY_CONF="${CONF}" python3 -c "import sys; sys.path.insert(0, '${ADDON_DIR}'); import mobygames; mobygames.write_default_conf()"
+                if grep -q '^[[:space:]]*api_key[[:space:]]*=' "${CONF}"; then
+                    sed -i "s|^[[:space:]]*api_key[[:space:]]*=.*|api_key=${new_key}|" "${CONF}"
+                else
+                    echo "api_key=${new_key}" >> "${CONF}"
+                fi
+                echo "Saved to ${CONF}."
+            else
+                echo "That doesn't look like an API key; not saved."
+            fi
+        fi
+    else
+        echo
+    fi
+    echo
+fi
+
 echo "== LaunchBox Games Database =="
 python3 "${ADDON_DIR}/launchbox.py" scrape "$@"
 echo
