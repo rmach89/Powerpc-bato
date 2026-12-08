@@ -26,3 +26,8 @@ Hotkey+Select = shut Mac OS down and go back to ES. Hotkey+Start or Alt+F4 = qui
 
 Saves: everything a game changes is in /userdata/saves/powermac
 (System.dsk = Macintosh HD, games/ = game disks, shared/ = the Mac's "Unix" disk).
+
+Removing a game: in ES, open the game's options and choose Delete game. Its
+own disk (/userdata/saves/powermac/games) is cleaned up the next time Power
+Mac starts. A game that was installed on Macintosh HD: also drag its folder
+to the Trash in Mac OS (F1 > Power Mac).
