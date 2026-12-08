@@ -84,29 +84,40 @@ done < <(cd_images)
 # 3. A Mac OS ROM that SheepShaver really accepts. Each candidate is tried by
 #    starting SheepShaver with it for a few seconds in the background: a ROM it
 #    can't patch stops at once with "Unsupported ROM type".
+# rom_works <file>: 0 = SheepShaver kept running with it (it works),
+# 1 = SheepShaver rejected it, 2 = could not tell (no display, other error)
 rom_works() {
-    local prefs out
+    local prefs out status
     prefs="$(mktemp)"
     printf 'rom %s\nnogui true\nnosound true\nnocdrom true\nscreen win/640/480\nramsize 67108864\n' "$1" > "${prefs}"
-    out="$(cd "${ADDON_DIR}" && SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy SHEEPSHAVER_EXIT_APP= \
-           timeout 8 "${ADDON_DIR}/SheepShaver" --config "${prefs}" 2>&1)"
-    rm -f "${prefs}" "${prefs}".* "$(dirname "${prefs}")/.sheepshaver_nvram" 2>/dev/null
-    ! echo "${out}" | grep -qiE "unsupported rom|rom file|cannot open rom|rom.*size"
+    out="$(cd "${ADDON_DIR}" && SHEEPSHAVER_EXIT_APP= timeout 10 "${ADDON_DIR}/SheepShaver" --config "${prefs}" 2>&1)"
+    status=$?
+    rm -f "${prefs}" 2>/dev/null
+    if echo "${out}" | grep -qiE "unsupported rom|rom file|cannot open rom"; then
+        return 1
+    fi
+    [ "${status}" -eq 124 ] && return 0     # still running after 10 s: the ROM was accepted
+    return 2
 }
 
 rom="$(find_rom)"
-if [ -n "${rom}" ] && [ ! -f "${rom}.works" ]; then
-    say "Testing $(basename "${rom}") with SheepShaver..."
-    if rom_works "${rom}"; then
-        touch "${rom}.works"
-    else
+rm -f "${BIOS_DIR}"/*.works 2>/dev/null          # old, unreliable markers
+if [ -n "${rom}" ]; then
+    say "Testing $(basename "${rom}") with SheepShaver (a window may open for a few seconds)..."
+    rom_works "${rom}"; result=$?
+    if [ "${result}" -eq 1 ]; then
         say "SheepShaver can't use this ROM; setting it aside and trying the ones on your CDs."
         mv -f "${rom}" "${rom}.unsupported-$(date +%s)"
         rom=""
+    elif [ "${result}" -eq 0 ]; then
+        say "SheepShaver accepts $(basename "${rom}")."
+    else
+        say "Could not test $(basename "${rom}") here (no screen?); it will be checked when Mac OS starts."
     fi
 fi
 if [ -z "${rom}" ]; then
     tried=0
+    maybe=""
     work="$(mktemp -d)"
     while IFS= read -r image; do
         case "$(macimage kind "${image}")" in hfs|hfsplus) ;; *) continue ;; esac
@@ -114,20 +125,29 @@ if [ -z "${rom}" ]; then
             [ -n "${cand}" ] || continue
             tried=$((tried + 1))
             say "Trying the ROM from $(basename "${image}") (${where})..."
-            if rom_works "${cand}"; then
+            rom_works "${cand}"; result=$?
+            if [ "${result}" -eq 0 ]; then
                 mv -f "${cand}" "${BIOS_DIR}/Mac OS ROM"
-                touch "${BIOS_DIR}/Mac OS ROM.works"
                 rom="${BIOS_DIR}/Mac OS ROM"
                 say "SheepShaver accepts it: using the Mac OS ROM from $(basename "${image}")."
                 break 2
+            elif [ "${result}" -eq 1 ]; then
+                say "  rejected by SheepShaver (too new)."
+            else
+                say "  could not test it here; keeping it as a fallback."
+                [ -n "${maybe}" ] || { maybe="${work}/fallback.rom"; cp -f "${cand}" "${maybe}"; }
             fi
-            say "  too new for SheepShaver."
         done < <(macimage extract-roms "${image}" "${work}/$(date +%s%N)" 2>/dev/null)
     done < <(cd_images)
+    if [ -z "${rom}" ] && [ -n "${maybe}" ]; then
+        mv -f "${maybe}" "${BIOS_DIR}/Mac OS ROM"
+        rom="${BIOS_DIR}/Mac OS ROM"
+        say "Using an untested ROM; it will be checked when Mac OS starts."
+    fi
     rm -rf "${work}"
     if [ -z "${rom}" ]; then
         if [ "${tried}" -gt 0 ]; then
-            fail "None of the ${tried} Mac OS ROM(s) on your CDs work with SheepShaver (they are too new). Add an older \"Mac OS ROM\" file to ${BIOS_DIR}: the one from a Mac OS 8.6 CD, the Mac OS 8.6 Update or Apple's Mac OS ROM Update 1.0. Your 9.0.4 CD still installs with it."
+            fail "SheepShaver rejected all ${tried} Mac OS ROM(s) on your CDs (they are too new). Add an older \"Mac OS ROM\" file to ${BIOS_DIR}: the one from a Mac OS 8.6 CD, the Mac OS 8.6 Update or Apple's Mac OS ROM Update 1.0. Your 9.0.4 CD still installs with it."
         fi
         fail "No Mac OS ROM found. Put a Mac OS 9 install CD image (or a \"Mac OS ROM\" file) in ${BIOS_DIR}."
     fi
