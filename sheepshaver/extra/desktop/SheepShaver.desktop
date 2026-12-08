@@ -1,7 +1,7 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=SheepShaver
+Name=Power Mac
 Comment=The Mac OS desktop in a window (sets up Mac OS from your CD image the first time)
 Exec=/userdata/system/add-ons/sheepshaver/launcher --desktop
 Icon=/userdata/system/add-ons/sheepshaver/art/icon-sheepshaver.png

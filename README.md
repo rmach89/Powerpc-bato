@@ -17,13 +17,13 @@ Optional settings for the install command:
 - `SHEEPSHAVER_OS=/path/or/link`: your Mac OS 9 CD image.
 - `SHEEPSHAVER_MOBY_KEY=...`: your MobyGames API key, for the scraper.
 
-To uninstall, use **F1 > Applications > Uninstall Power Mac**, or run `bash /userdata/system/add-ons/sheepshaver/uninstall.sh`. Your games, saves and Mac OS disk are kept.
+To uninstall, use **F1 > Applications > Power Mac Uninstall**, or run `bash /userdata/system/add-ons/sheepshaver/uninstall.sh`. Your games, saves and Mac OS disk are kept.
 
 ## 1. Set up Mac OS (once)
 
 You need your own Mac OS 9 install CD image, version 9.0.4 or earlier (`.iso`, `.toast`, `.cdr`, `.img` or `.dmg`).
 1. Put it in `/userdata/bios/sheepshaver/`.
-2. Open **F1 > Applications > SheepShaver**. The add-on copies the Mac OS ROM out of the CD, creates an empty 8 GB hard disk, and boots the CD.
+2. Open **F1 > Applications > Power Mac**. The add-on copies the Mac OS ROM out of the CD, creates an empty 8 GB hard disk, and boots the CD.
 3. Mac OS says the new disk is unreadable: click **Initialize**, choose **Mac OS Extended**, name it Macintosh HD.
 4. Run **Mac OS Install**, pick Macintosh HD, click **Options** and untick **Update Apple Hard Disk Drivers**, then **Start**. When it finishes, choose **Special > Shut Down**.
 

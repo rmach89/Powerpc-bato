@@ -144,7 +144,7 @@ main() {
 Power Mac (SheepShaver) needs your own copy of Mac OS 9 (9.0.4 or earlier).
 
 Put your Mac OS 9 install CD image here (.iso .toast .cdr .img or .dmg) and
-open F1 > Applications > SheepShaver. It converts a .dmg, copies the
+open F1 > Applications > Power Mac. It converts a .dmg, copies the
 "Mac OS ROM" file out of the CD, creates an empty 8 GB hard disk
 (/userdata/saves/powermac/System.dsk) and boots the CD. In Mac OS: click
 Initialize, choose Mac OS Extended, name it Macintosh HD; run "Mac OS Install",
@@ -187,7 +187,7 @@ EOF
         "${ADDON_DIR}/setup" ${os_image:+"${os_image}"} || echo "Mac OS setup did not finish; see above. Run ${ADDON_DIR}/setup again any time."
     elif [ ! -f "${SAVES_DIR}/System.dsk" ]; then
         echo "Next: put your Mac OS 9 install CD image in ${BIOS_DIR}"
-        echo "and open F1 > Applications > SheepShaver."
+        echo "and open F1 > Applications > Power Mac."
     fi
     echo "Then drop games into ${INSTALL_DIR} (see info.txt there)."
     killall -9 emulationstation 2>/dev/null

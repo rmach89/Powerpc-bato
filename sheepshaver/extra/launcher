@@ -3,7 +3,7 @@
 #
 #   launcher <file>      a game in /userdata/roms/powermac (.sheep), or something
 #                        to install from /userdata/roms/powermacinstall
-#   launcher --setup     install Mac OS (F1 > Applications > SheepShaver)
+#   launcher --setup     install Mac OS (F1 > Applications > Power Mac)
 #   launcher --desktop   the Mac OS desktop in a window (F1 > SheepShaver)
 #
 # Installing (Power Macintosh Install system), with as little to do as possible:
@@ -280,7 +280,7 @@ if [ -n "${mac_rom}" ]; then
 fi
 [ -n "${mac_rom}" ] && echo "ROM type: $(macimage check-rom "${mac_rom}" 2>/dev/null | head -n1)"
 [ -n "${mac_rom}" ] || fail "No Mac OS ROM in ${BIOS_DIR}. Put your Mac OS 9 CD image (or its \"Mac OS ROM\" file) there and pick Mac OS 9 again."
-[ -f "${SYSTEM_DISK}" ] || fail "Mac OS is not set up yet. Put your Mac OS 9 CD image in ${BIOS_DIR} and run F1 > Applications > SheepShaver."
+[ -f "${SYSTEM_DISK}" ] || fail "Mac OS is not set up yet. Put your Mac OS 9 CD image in ${BIOS_DIR} and run F1 > Applications > Power Mac."
 
 # The programs on Macintosh HD before installing, to spot the new game after
 before=""
@@ -295,7 +295,7 @@ if [ "${cd_boot}" != "true" ] && macimage has-system "${SYSTEM_DISK}"; then
     # Mac shows a floppy with a question mark).
     if [ "$(macimage volume-format "${SYSTEM_DISK}" 2>/dev/null)" = "hfsplus-bare" ]; then
         echo "WARNING: System.dsk was formatted by an earlier version of this add-on, without the HFS wrapper older Mac ROMs need to start up."
-        notify "If Mac OS shows a floppy with a ? : delete ${SYSTEM_DISK}, open F1 > Applications > SheepShaver again and let Mac OS initialize the new disk."
+        notify "If Mac OS shows a floppy with a ? : delete ${SYSTEM_DISK}, open F1 > Applications > Power Mac again and let Mac OS initialize the new disk."
     fi
     if ! macimage boot-check "${SYSTEM_DISK}" >/dev/null 2>&1; then
         echo "Repairing the startup disk:"

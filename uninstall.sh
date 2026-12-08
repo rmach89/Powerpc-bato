@@ -1,5 +1,5 @@
 #!/bin/bash
-# Uninstall Power Mac (SheepShaver). Removes the emulator, its service and the
+# Power Mac Uninstall (SheepShaver). Removes the emulator, its service and the
 # links it made, and the two Power Macintosh systems. Keeps your Mac OS ROM
 # (/userdata/bios/sheepshaver), games (/userdata/roms/powermac*), saves and
 # Mac OS disk (/userdata/saves/powermac) and the MobyGames settings.

@@ -1,9 +1,9 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Uninstall Power Mac
+Name=Power Mac Uninstall
 Comment=Remove SheepShaver and the Power Macintosh systems (keeps your games and saves)
-Exec=xterm -T "Uninstall Power Mac" -geometry 100x25 -e sh -c "bash /userdata/system/add-ons/sheepshaver/uninstall.sh; echo; echo Press Enter to close.; read x"
+Exec=xterm -T "Power Mac Uninstall" -geometry 100x25 -e sh -c "bash /userdata/system/add-ons/sheepshaver/uninstall.sh; echo; echo Press Enter to close.; read x"
 Icon=/userdata/system/add-ons/sheepshaver/art/icon-uninstall.png
 Terminal=false
 Categories=Game;batocera.linux;
