@@ -5,7 +5,7 @@
 # service links the add-on's files into the live system on start and removes
 # the links on stop:
 #   - every file in rootfs/ to the same path under /  (pad mappings, F1 entries)
-#   - the system logos into installed themes
+#   - the system logos and background into installed themes
 #   - generator/sheepshaver into configgen's generators (Batocera 40-43)
 #   - the batocera-launch emulator and its entry point into site-packages (44+)
 # It also points the ES system at the right launcher for this Batocera and
@@ -47,6 +47,13 @@ unlink_ours() {
         rm -f "${target}" && log "Removed ${target}"
         [ -e "${target}.bak" ] && mv "${target}.bak" "${target}" && log "Restored ${target}"
     fi
+}
+
+theme_background_dirs() {
+    local d
+    for d in /usr/share/emulationstation/themes/*/art/background /userdata/themes/*/art/background; do
+        [ -d "${d}" ] && echo "${d}"
+    done
 }
 
 theme_logo_dirs() {
@@ -121,6 +128,12 @@ start() {
         done
     done
 
+    # System background for themes that read art/background/<system>.jpg (Carbon)
+    local bg
+    for bg in $(theme_background_dirs); do
+        link "${ART}/background-powermac.jpg" "${bg}/powermac.jpg"
+    done
+
     # Watch for games deleted in ES, to remove their disks too
     if [ -x "${ADDON_DIR}/cleanup" ] && ! pgrep -f "${ADDON_DIR}/cleanup --watch" >/dev/null 2>&1; then
         setsid "${ADDON_DIR}/cleanup" --watch </dev/null >/dev/null 2>&1 &
@@ -144,6 +157,10 @@ stop() {
             unlink_ours "${ART}/logo-${sys}.png" "${logos}/${sys}.png"
             unlink_ours "${ART}/logo-${sys}.png" "${logos}/${sys}-w.png"
         done
+    done
+    local bg
+    for bg in $(theme_background_dirs); do
+        unlink_ours "${ART}/background-powermac.jpg" "${bg}/powermac.jpg"
     done
     gen_dir="$(configgen_dir)"
     [ -n "${gen_dir}" ] && unlink_ours "${GENERATOR_SRC}" "${gen_dir}/sheepshaver"

@@ -105,7 +105,7 @@ main() {
     fetch uninstall.sh "${ADDON_DIR}/uninstall.sh"
     chmod +x "${ADDON_DIR}/launcher" "${ADDON_DIR}/setup" "${ADDON_DIR}/quit" "${ADDON_DIR}/scrape" "${ADDON_DIR}/cleanup" "${ADDON_DIR}/uninstall.sh"
     rm -f "${ADDON_DIR}/blank-system-8g.bin.gz" "${ADDON_DIR}/blank-system-8g.bin.xz" "${ADDON_DIR}/blank-hfsplus-4g.bin.xz" "${ADDON_DIR}/blank-system-4g.bin.xz" "${ADDON_DIR}/blank-game-1g.bin.xz" "${ADDON_DIR}/sheepshaver-logo.png"
-    for f in logo-powermac.png logo-powermacinstall.png icon-powermac.png icon-sheepshaver.png icon-uninstall.png; do
+    for f in logo-powermac.png logo-powermacinstall.png background-powermac.jpg icon-powermac.png icon-sheepshaver.png icon-uninstall.png; do
         fetch "sheepshaver/extra/art/${f}" "${ADDON_DIR}/art/${f}"
     done
 
