@@ -26,6 +26,22 @@ You need your own Mac OS 9 install CD image, version 9.0.4 or earlier (`.iso`, `
 2. Open **F1 > Applications > Power Mac**. The add-on copies the Mac OS ROM out of the CD, creates a formatted 8 GB Macintosh HD, and boots the CD.
 3. Mac OS installs by itself: SheepShaver opens **Mac OS Install** on the CD and answers its dialogs, and Mac OS shuts down back to ES when it is done (10-20 minutes). If it gets stuck, finish by hand: run Mac OS Install, pick Macintosh HD, click Start, then Special > Shut Down. (ES option *Automatic Mac OS install* turns this off.)
 
+## Which games run
+
+Power Macintosh is for the **PowerPC era of the classic Mac OS: games from about 1994 to 2001** that run on Mac OS 9.0.4.
+
+**Runs well**
+- PowerPC games from about 1994 to 2000, which accept Mac OS 7.5–9.0.4: strategy, adventure, puzzle, RPG and arcade games, and CD-ROM titles.
+- 3D games that draw in software: those made with QuickDraw 3D (Nanosaur, Bugdom) and games with a software-rendering option, where hardware 3D was optional.
+- Carbon games (CarbonLib) that run on Mac OS 9.0.4.
+
+**Won't run**
+- **Games that require a 3D graphics card** (OpenGL, RAVE or Glide hardware acceleration): mostly 1999–2001 3D action and racing games, such as Cro-Mag Rally and Otto Matic. SheepShaver has no 3D card. Many of these have native Linux ports or Windows versions that run in Batocera instead.
+- **Games that require Mac OS 9.1, 9.2 or later**: mostly 2001–2002 releases. SheepShaver stops at Mac OS 9.0.4, because it does not emulate the PowerPC's memory management unit.
+- **Mac OS X-only games** (from about 2002): these are not Mac OS 9 games.
+
+A game's box or listing (for example the "Mac OS versions" column of Wikipedia's *List of Mac games*) shows the Mac OS it needs: a minimum of Mac OS 9.0.4 or earlier, with no 3D card required, is a good sign.
+
 ## 2. Add games
 
 Copy a game into `/userdata/roms/powermacinstall`, refresh the game list, and pick it in **Power Macintosh Install**. The `info.txt` in each folder explains this too.

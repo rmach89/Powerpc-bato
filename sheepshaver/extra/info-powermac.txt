@@ -31,3 +31,7 @@ Removing a game: in ES, open the game's options and choose Delete game. Its
 own disk (/userdata/saves/powermac/games) is deleted with it, within about
 20 seconds. A game that was installed on Macintosh HD: also drag its folder
 to the Trash in Mac OS (F1 > Power Mac).
+
+Which games run: PowerPC-era Mac games, about 1994-2001, that run on Mac OS
+9.0.4. Not: games that need a 3D graphics card (many 1999-2001 3D action and
+racing games), games that need Mac OS 9.1 or later, or Mac OS X-only games.
